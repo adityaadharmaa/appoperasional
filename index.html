@@ -7,10 +7,10 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="manifest.json">
-<title>Dashboard Operasional · Pro V15.2</title>
+<title>Dashboard Operasional · Pro V15.5</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="config.js?v=2"></script>
+<script src="config.js?v=4"></script>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>body{font-family:'Plus Jakarta Sans',sans-serif}.card{background:#fff;border-radius:20px;box-shadow:0 1px 2px rgba(6,78,59,.06),0 6px 18px rgba(6,78,59,.05)}body.dark{background:#0f172a;color:#f1f5f9}body.dark .card,body.dark .bg-white{background:#1e293b;color:#f1f5f9}
 body.dark nav{background:rgba(15,23,42,.96);border-color:#334155}body.dark .inp{background:#334155;border-color:#475569;color:#f8fafc}
@@ -23,7 +23,7 @@ body.dark .divide-slate-100>*{border-color:#334155!important}body.dark svg text{
 <body class="bg-[#f3f6f4] text-slate-800 pb-28 md:pb-10 min-h-screen">
 <div id="toast" class="hidden"></div>
 
-<!-- LAYAR LOGIN & DAFTAR (SUPABASE AUTH - BERSIH TANPA URL/KEY) -->
+<!-- LAYAR LOGIN & DAFTAR (SUPABASE AUTH) -->
 <div id="auth" class="fixed inset-0 z-[70] bg-emerald-900 flex items-center justify-center p-5 overflow-y-auto">
   <div class="bg-white rounded-3xl p-6 w-full max-w-sm space-y-4 shadow-2xl my-auto">
     <div class="text-center">
@@ -40,15 +40,18 @@ body.dark .divide-slate-100>*{border-color:#334155!important}body.dark svg text{
     <form onsubmit="prosesAuth(event)" class="space-y-3">
       <div>
         <label class="lbl">Email</label>
-        <input id="aEmail" type="email" required placeholder="nama@email.com" class="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500">
+        <input id="aEmail" type="email" required autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="nama@email.com" class="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500">
       </div>
       <div>
         <label class="lbl">Password</label>
-        <input id="aPass" type="password" required minlength="6" placeholder="Minimal 6 karakter" class="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500">
+        <div class="relative mt-1">
+          <input id="aPass" type="password" required minlength="6" autocapitalize="none" autocorrect="off" placeholder="Minimal 6 karakter" class="w-full p-3 pr-11 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500">
+          <button type="button" id="btnEye" onclick="togglePassVis()" class="absolute right-3 top-1/2 -translate-y-1/2 text-base text-slate-400" title="Lihat/sembunyikan password">👁️</button>
+        </div>
       </div>
 
       <button type="submit" id="btnAuth" class="w-full py-3.5 bg-emerald-600 text-white font-bold rounded-xl shadow-lg active:bg-emerald-700">Masuk ke Dashboard</button>
-      <p id="aMsg" class="text-xs text-center text-rose-600 font-medium leading-relaxed"></p>
+      <div id="aMsg" class="hidden text-xs text-center font-medium leading-relaxed p-2.5 rounded-xl"></div>
     </form>
   </div>
 </div>
@@ -56,7 +59,7 @@ body.dark .divide-slate-100>*{border-color:#334155!important}body.dark svg text{
 <header class="bg-emerald-900 text-white px-5 pt-6 pb-24">
   <div class="max-w-xl md:max-w-4xl xl:max-w-6xl mx-auto"><div class="flex items-center justify-between gap-2">
     <div class="min-w-0">
-      <p class="text-[11px] text-emerald-300 font-semibold truncate" id="userBadge">Dashboard Operasional · Pro V15.2</p>
+      <p class="text-[11px] text-emerald-300 font-semibold truncate" id="userBadge">Dashboard Operasional · Pro V15.5</p>
       <h1 class="text-xl font-extrabold mt-0.5 truncate" id="sapaUser">Halo, Bli Gede 👋</h1>
       <div class="flex flex-wrap gap-x-3 gap-y-1 mt-1">
         <button onclick="bukaSet()" class="text-[10px] font-semibold text-emerald-300 underline">⚙️ Pengaturan</button>
@@ -199,14 +202,39 @@ const tgl=d=>d.slice(8)+' '+BULAN[+d.slice(5,7)-1].slice(0,3);
 const pad=n=>('0'+n).slice(-2);
 const iso=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 
+function toast(msg,bad,keep){const t=$('toast');
+  t.innerHTML='<div class="flex items-start justify-between gap-2"><span>'+esc(msg)+'</span>'+(keep?'<span class="font-bold opacity-80 shrink-0">✕</span>':'')+'</div>';
+  t.onclick=()=>t.classList.add('hidden');
+  t.className='fixed top-3 left-3 right-3 z-[90] p-3.5 rounded-xl text-xs font-semibold shadow-xl cursor-pointer '+(bad?'bg-rose-600 text-white':'bg-emerald-700 text-white');
+  clearTimeout(toast.h);toast.h=setTimeout(()=>t.classList.add('hidden'),keep?10000:4000)}
+
 // ===== INISIALISASI CLIENT SUPABASE =====
 let sb=null, USER=null, authMode='login';
-function initSupabase(){
+function setAuthMsg(msg,ok){
+  const el=$('aMsg');
+  if(!msg){el.className='hidden';el.textContent='';return;}
+  el.textContent=msg;
+  el.className='text-xs text-center font-medium leading-relaxed p-2.5 rounded-xl border '+(ok?'bg-emerald-50 border-emerald-200 text-emerald-800':'bg-rose-50 border-rose-200 text-rose-700');
+}
+function togglePassVis(){
+  const p=$('aPass'),show=p.type==='password';
+  p.type=show?'text':'password';
+  $('btnEye').textContent=show?'🙈':'👁️';
+}
+function cekConfig(){
   const c=(window.APP_CONFIG && typeof window.APP_CONFIG==='object') ? window.APP_CONFIG : {};
   const url=(c.SUPABASE_URL||'').trim().replace(/\/+$/,'');
   const key=(c.SUPABASE_ANON_KEY||'').trim();
-  if(!url || !key || key.indexOf('TEMPEL_')===0 || url.indexOf('xxxx')>=0) return null;
-  if(!sb) sb=window.supabase.createClient(url,key);
+  if(!window.APP_CONFIG) return{ok:false,msg:'File config.js belum ditemukan di GitHub atau terjadi salah ketik sintaks di config.js.'};
+  if(!url || url.indexOf('https://')!==0 || url.indexOf('xxxx')>=0) return{ok:false,msg:'SUPABASE_URL di config.js belum valid.'};
+  if(!key || key.indexOf('TEMPEL_')===0) return{ok:false,msg:'SUPABASE_ANON_KEY di config.js masih placeholder (belum diisi Publishable Key).'};
+  if(key.indexOf('sb_secret_')===0) return{ok:false,msg:'Jangan pakai Secret Key (sb_secret_...). Ganti dengan Publishable Key (sb_publishable_...) di config.js.'};
+  return{ok:true,url:url,key:key};
+}
+function initSupabase(){
+  const cfg=cekConfig();
+  if(!cfg.ok) return null;
+  if(!sb) sb=window.supabase.createClient(cfg.url,cfg.key);
   return sb;
 }
 function setAuthMode(m){
@@ -214,43 +242,55 @@ function setAuthMode(m){
   $('tabLogin').className=m==='login'?'py-2 rounded-lg bg-white text-emerald-800 shadow-sm':'py-2 rounded-lg text-slate-500';
   $('tabSignup').className=m==='signup'?'py-2 rounded-lg bg-white text-emerald-800 shadow-sm':'py-2 rounded-lg text-slate-500';
   $('btnAuth').textContent=m==='login'?'Masuk ke Dashboard':'Daftar Akun Baru';
-  $('aMsg').textContent='';
+  const cfg=cekConfig();
+  setAuthMsg(cfg.ok?'':cfg.msg,false);
 }
 async function prosesAuth(e){
   e.preventDefault();
-  const client=initSupabase();
-  if(!client){
-    $('aMsg').className='text-xs text-center text-rose-600 font-medium';
-    $('aMsg').textContent='File config.js belum terbaca atau kunci API masih placeholder. Pastikan config.js sudah diisi di GitHub.';
+  const cfg=cekConfig();
+  if(!cfg.ok){
+    setAuthMsg(cfg.msg,false);
+    toast(cfg.msg,true,true);
     return;
   }
-  const btn=$('btnAuth');btn.disabled=true;btn.textContent='Memproses...';$('aMsg').textContent='';
+  const client=initSupabase();
+  const btn=$('btnAuth');btn.disabled=true;btn.textContent='Memproses...';setAuthMsg('',false);
   const email=$('aEmail').value.trim(),password=$('aPass').value;
+  const timeout=new Promise((_,no)=>setTimeout(()=>no(new Error('TIMEOUT_AUTH')),20000));
   try{
     if(authMode==='signup'){
-      const {data,error}=await client.auth.signUp({email,password});
+      const {data,error}=await Promise.race([client.auth.signUp({email,password}),timeout]);
       if(error)throw error;
       if(!data.session){
-        $('aMsg').className='text-xs text-center text-emerald-700 font-semibold';
-        $('aMsg').textContent='Pendaftaran berhasil! Cek inbox email untuk verifikasi, lalu ketuk Masuk.';
+        const okMsg='Pendaftaran berhasil! Cek inbox email untuk verifikasi (atau ketuk Confirm user di Supabase), lalu ketuk Masuk.';
+        setAuthMsg(okMsg,true);
+        toast(okMsg,false,true);
         setAuthMode('login');
       }else{
         USER=data.user;await loadData();
       }
     }else{
-      const {data,error}=await client.auth.signInWithPassword({email,password});
+      const {data,error}=await Promise.race([client.auth.signInWithPassword({email,password}),timeout]);
       if(error)throw error;
       USER=data.user;await loadData();
     }
   }catch(err){
-    $('aMsg').className='text-xs text-center text-rose-600 font-medium';
     let msg=err.message||'Gagal autentikasi.';
-    if(/invalid login credentials/i.test(msg)){
-      msg='Email atau password salah, atau akun belum terdaftar di database ini (ketuk "Daftar Baru" jika baru pindah database).';
+    if(msg==='TIMEOUT_AUTH'||/failed to fetch|networkerror|load failed/i.test(msg)){
+      msg='Koneksi ke server Supabase lambat atau terputus. Periksa jaringan internet HP Anda lalu coba lagi.';
+    }else if(/invalid login credentials/i.test(msg)){
+      msg='Email atau password salah! Tekan ikon 👁️ di kolom password untuk mengecek (waspada autofill sandi lama atau huruf pertama otomatis kapital).';
     }else if(/email not confirmed/i.test(msg)){
-      msg='Email belum diverifikasi. Cek inbox email Anda (atau matikan Confirm Email di Supabase).';
+      msg='Email belum diverifikasi! Buka Supabase > Authentication > Users > ketuk titik tiga di kanan email Anda > Confirm user.';
+    }else if(/user already registered/i.test(msg)){
+      msg='Email ini sudah terdaftar. Silakan pindah ke tab "Masuk" di atas lalu login.';
+    }else if(/rate limit|too many requests/i.test(msg)){
+      msg='Terlalu banyak percobaan masuk. Tunggu 1–2 menit lalu coba kembali.';
+    }else if(/invalid api key/i.test(msg)){
+      msg='Invalid API Key: pastikan URL dan Publishable Key di config.js berasal dari proyek Supabase yang sama.';
     }
-    $('aMsg').textContent=msg;
+    setAuthMsg(msg,false);
+    toast(msg,true,true);
   }
   btn.disabled=false;btn.textContent=authMode==='login'?'Masuk ke Dashboard':'Daftar Akun Baru';
 }
@@ -308,15 +348,16 @@ const API={
     }
     let semua=[],off=0;
     for(;;){
-      const {data,error}=await client.from('transactions').select('id,tanggal,kategori,jenis,keterangan,nominal,created_at').order('tanggal',{ascending:false}).order('id',{ascending:false}).range(off,off+999);
+      const {data,error}=await client.from('transactions').select('*').order('tanggal',{ascending:false}).order('id',{ascending:false}).range(off,off+999);
       if(error)throw error;
       semua=semua.concat(data||[]);
       if(!data||data.length<1000)break;
       off+=1000;
     }
-    const tx=semua.map(r=>{
+    const tx=semua.filter(r=>r.tanggal).map(r=>{
+      const dStr=String(r.tanggal).slice(0,10);
       const c=r.created_at?new Date(r.created_at):null;
-      return{row:r.id,d:r.tanggal,k:r.kategori,j:r.jenis,ket:r.keterangan||'',n:Number(r.nominal),h:c&&iso(c)===r.tanggal?c.getHours():-1};
+      return{row:r.id,d:dStr,k:r.kategori||'Pribadi',j:r.jenis||'Pengeluaran Lainnya',ket:r.keterangan||'',n:Number(r.nominal)||0,h:c&&iso(c)===dStr?c.getHours():-1};
     });
     let st=null,warnSet=false;
     try{
@@ -402,10 +443,6 @@ let QL=[],sibuk=false;
 const IKON={'Charging / Listrik':'🔌','Sewa Mobil':'🚙','Bensin':'⛽','Parkir':'🅿️','Tol / Bandara':'🛣️','Makan / Minum':'🍜','Cuci Mobil':'🧽','Servis / Perawatan':'🔧','Kebutuhan Anak':'🧸','Pengeluaran Lainnya':'🛒'};
 const spend=(r,j)=>(r.pj[j]||0)+({'Bensin':r.bensin,'Parkir':r.parkir,'Tol / Bandara':r.tol,'Komisi':r.komisi,'Charging / Listrik':r.charging}[j]||0);
 
-function toast(msg,bad,keep){const t=$('toast');t.textContent=msg;
-  t.className='fixed top-3 left-3 right-3 z-[60] p-3 rounded-xl text-xs font-semibold shadow-lg '+(bad?'bg-rose-600 text-white':'bg-emerald-700 text-white');
-  clearTimeout(toast.h);if(!keep)toast.h=setTimeout(()=>t.classList.add('hidden'),3000)}
-
 // ===== HITUNG QTY OTOMATIS =====
 function hitungQtyOtomatis(){
   if($('energiBox').classList.contains('hidden')) return;
@@ -420,7 +457,7 @@ function hitungQtyOtomatis(){
 // ===== PERHITUNGAN =====
 function hitung(list){
   const a={charging:0,sewaMobil:0,kwh:0,liter:0,komisi:0,lain:0,g:0,bensin:0,parkir:0,tol:0,cs:0,km:0,jam:0,pribadi:0,tagihan:0,hari:{},pj:{}};
-  list.forEach(t=>{const j=t.j;if(/^Pendapatan (Tamu|Lain)/.test(j)){a.lain+=t.n;return}
+  list.forEach(t=>{const j=t.j||'';if(/^Pendapatan (Tamu|Lain)/.test(j)){a.lain+=t.n;return}
     if(t.k==='GrabCar'||t.k==='GoCar'){
       const h=a.hari[t.d]||(a.hari[t.d]={g:0,o:0,jam:0,km:0});
       if(j==='Pendapatan Kotor'){a.g+=t.n;h.g+=t.n}
@@ -548,8 +585,11 @@ function dana(nama){return ALL.filter(t=>t.j.indexOf(nama)>=0).reduce((s,t)=>s+(
 const nilaiTx=t=>t.j==='Jarak (KM)'?kmFmt(t.n):t.j==='Jam On-Bid'?jamFmt(t.n):rp(t.n);
 const jenisTx=t=>(t.j==='Jarak (KM)'||t.j==='Jam On-Bid')?'metrik':t.k==='Tabungan'?'tabungan':(t.j==='Pendapatan Kotor'||/sewa les/i.test(t.j)||/^Pendapatan (Tamu|Lain)/.test(t.j))?'masuk':'keluar';
 const tanda=t=>({masuk:['+','text-emerald-700'],keluar:['-','text-rose-600'],tabungan:['','text-sky-600'],metrik:['','text-slate-700']})[jenisTx(t)];
-function item(t,del){return '<div class="flex justify-between items-center gap-2 py-2.5"><div class="min-w-0"><div class="flex items-center gap-1.5"><span class="text-[10px] font-bold px-1.5 py-0.5 bg-emerald-50 text-emerald-700 rounded">'+esc(t.k)+'</span><span class="text-xs font-bold">'+esc(t.j)+'</span></div><p class="text-[11px] text-slate-500 truncate">'+(esc(ketBersih(t))||'-')+(tamuDari(t)?' <span class="text-[10px] font-bold text-sky-700 bg-sky-50 px-1.5 rounded">👤 '+esc(tamuDari(t))+'</span>':'')+energiChip(t)+'</p></div>'+
-  '<div class="text-right shrink-0"><p class="text-xs font-extrabold '+tanda(t)[1]+'">'+tanda(t)[0]+nilaiTx(t)+'</p>'+(del?'<div class="flex gap-2 justify-end mt-0.5"><button onclick="openModal('+t.row+')" class="text-[10px] text-emerald-700 font-bold">✏️ Edit</button><button onclick="openModal('+t.row+',1)" class="text-[10px] text-slate-500 font-bold">📋 Salin</button><button onclick="hapus('+t.row+',this)" class="text-[10px] text-rose-500 font-bold">🗑️ Hapus</button></div>':'<p class="text-[10px] text-slate-400">'+tgl(t.d)+'</p>')+'</div></div>'}
+function item(t,del){
+  const rid=esc(JSON.stringify(t.row));
+  return '<div class="flex justify-between items-center gap-2 py-2.5"><div class="min-w-0"><div class="flex items-center gap-1.5"><span class="text-[10px] font-bold px-1.5 py-0.5 bg-emerald-50 text-emerald-700 rounded">'+esc(t.k)+'</span><span class="text-xs font-bold">'+esc(t.j)+'</span></div><p class="text-[11px] text-slate-500 truncate">'+(esc(ketBersih(t))||'-')+(tamuDari(t)?' <span class="text-[10px] font-bold text-sky-700 bg-sky-50 px-1.5 rounded">👤 '+esc(tamuDari(t))+'</span>':'')+energiChip(t)+'</p></div>'+
+  '<div class="text-right shrink-0"><p class="text-xs font-extrabold '+tanda(t)[1]+'">'+tanda(t)[0]+nilaiTx(t)+'</p>'+(del?'<div class="flex gap-2 justify-end mt-0.5"><button onclick="openModal('+rid+')" class="text-[10px] text-emerald-700 font-bold">✏️ Edit</button><button onclick="openModal('+rid+',1)" class="text-[10px] text-slate-500 font-bold">📋 Salin</button><button onclick="hapus('+rid+',this)" class="text-[10px] text-rose-500 font-bold">🗑️ Hapus</button></div>':'<p class="text-[10px] text-slate-400">'+tgl(t.d)+'</p>')+'</div></div>';
+}
 
 // ===== RENDER =====
 function render(){
@@ -557,7 +597,7 @@ function render(){
   isiOpsiTabungan();
   const nama=(DB.set&&DB.set.nama)||'Bli Gede';
   $('sapaUser').textContent='Halo, '+nama+' 👋';
-  if(USER&&USER.email)$('userBadge').textContent=USER.email+' · Pro V15.2';
+  if(USER&&USER.email)$('userBadge').textContent=USER.email+' · Pro V15.5';
 
   const sel=$('periode').value,ann=sel==='ANNUAL',r=ringkas(sel);
   $('badge').textContent=ann?'Tahun '+TAHUN:sel;
@@ -706,7 +746,7 @@ function renderHariIni(){
     '<div class="h-2 bg-slate-100 rounded-full overflow-hidden mt-3"><div class="h-full bg-emerald-500 rounded-full" style="width:'+pct+'%"></div></div>'+
     '<p class="text-[11px] text-slate-500 mt-1.5">Agar target bulan '+rp(targetBulan(now.getMonth(),now.getFullYear()))+' tercapai: '+(perHari>0?'butuh '+rp(perHari)+'/hari ('+sisaHari+' hari tersisa, termasuk hari ini)':'target sudah terlampaui')+'</p>';
 }
-const lunas=x=>!!x.p&&(!x.t||ALL.some(t=>t.row===x.t)); 
+const lunas=x=>!!x.p&&(!x.t||ALL.some(t=>String(t.row)===String(x.t))); 
 function cicilanCard(sel){
   const ann=sel==='ANNUAL',J=((DB.set&&DB.set.jadwal)||[]).map((x,i)=>Object.assign({i:i},x,{p:lunas(x)?1:0})),h=iso(new Date()),cur=String(new Date().getFullYear());
   if(!J.length)return sec('💳 Cicilan','','<p class="text-xs text-slate-400">Isi jadwal cicilan di ⚙️ Pengaturan (satu baris per cicilan).</p>');
@@ -928,7 +968,7 @@ function tujuanCard(r){
   return sec('🏦 Tujuan tabungan','Kelola daftar & target di ⚙️ Pengaturan · Catat lewat + Setor',daftar.map(itemG=>{
     const n=itemG.n,dc=!!itemG.isCicilan,t=dc?itemG.t:(+itemG.t||0),got=dana(n),sisa=Math.max(0,t-got),pct=t?Math.min(100,Math.max(0,got/t*100)):0;
     let saran=t?(sisa>0?'Kurang '+rp(sisa):'Tercapai 🎉'):(dc?'Tidak ada cicilan bulan depan':'Atur target di ⚙️ Pengaturan');
-    if(t&&sisa>0&&itemG.d){const bln=Math.max(0,(new Date(itemG.d+'T00:00:00')-now)/2592e6),kali=Math.max(1,Math.round(bln*aktif));saran+=' · saran '+rp(sisa/kali)+' per hari narik sampai '+tgl(itemG.d)+' '+itemG.d.slice(0,4)}
+    if(t&&sisa>0&&itemG.d){const bln=Math.max(0,(new Date(itemG.d+'T00:00:00')-now)/2592e6),kali=Math.max(1,Math.round(bln*aktif));saran+=' · saran setor '+rp(sisa/kali)+' tiap hari narik (~'+kali+'x narik sampai '+tgl(itemG.d)+' '+itemG.d.slice(0,4)+')'}
     return '<div class="mb-4 last:mb-0"><div class="flex justify-between items-center text-xs"><b>'+esc(n)+(dc?' <span class="text-[10px] text-slate-400 font-medium">(untuk cicilan '+BULAN[(now.getMonth()+1)%12]+')</span>':'')+'</b><span class="font-bold">'+rp(got)+(t?' <span class="text-slate-400 font-medium">/ '+rp(t)+'</span>':'')+'</span></div>'+
     '<div class="h-2 bg-slate-100 rounded-full mt-1.5"><div class="h-full bg-sky-500 rounded-full" style="width:'+pct+'%"></div></div>'+
     '<div class="flex justify-between items-center mt-1"><span class="text-[11px] text-slate-500">'+saran+'</span><button onclick="setor(\''+esc(n).replace(/'/g,"\\'")+'\')" class="px-2.5 py-1 rounded-lg bg-sky-50 text-sky-700 border border-sky-100 text-[11px] font-bold shrink-0 ml-2">+ Setor</button></div></div>'}).join(''));
@@ -940,11 +980,12 @@ async function loadData(){
   try{
     const res=await Promise.race([API.load(),new Promise((_,no)=>setTimeout(()=>no(new Error('Koneksi lambat. Periksa internet Anda lalu tekan Refresh.')),25000))]);
     if(!res||!res.ok)throw new Error(res?res.error:'Respons kosong');
-    DB=res;TARGET_MANUAL=(res.set&&res.set.target)||0;RR=null;ALL=res.tx.sort((a,b)=>b.d.localeCompare(a.d)||b.row-a.row);
+    DB=res;TARGET_MANUAL=(res.set&&res.set.target)||0;RR=null;
+    ALL=res.tx.sort((a,b)=>b.d.localeCompare(a.d)||String(b.row).localeCompare(String(a.row),undefined,{numeric:true}));
     $('auth').classList.add('hidden');$('toast').classList.add('hidden');
     if(res.warnSet)toast('Masuk berhasil! Jalankan SQL tabel user_settings agar Pengaturan bisa disimpan.',true,true);
     pasangTahun();
-  }catch(e){$('net').textContent='Gagal memuat';$('aMsg').textContent=e.message;toast(e.message,true,true)}
+  }catch(e){$('net').textContent='Gagal memuat';setAuthMsg(e.message,false);toast(e.message,true,true)}
 }
 function pasangTahun(){
   const ys=Array.from(new Set(ALL.map(t=>t.d.slice(0,4)).concat([String(new Date().getFullYear())]))).sort().reverse();
@@ -956,7 +997,8 @@ function gantiTahun(){TAHUN=+$('tahun').value;TX=ALL.filter(t=>+t.d.slice(0,4)==
 
 function openModal(row,salin){
   isiOpsiTabungan();
-  editRow=(row&&!salin)?row:null;const t=row?ALL.find(x=>x.row===row):null;
+  editRow=(row!==undefined&&row!==null&&!salin)?row:null;
+  const t=(row!==undefined&&row!==null)?ALL.find(x=>String(x.row)===String(row)):null;
   $('mJudul').textContent=t?(salin?'Salin transaksi':'Edit transaksi'):'Catat transaksi baru';
   $('tanggal').value=(t&&!salin)?t.d:new Date().toLocaleDateString('en-CA');
   if(t){
@@ -976,15 +1018,15 @@ function closeModal(){editRow=null;$('modal').classList.add('hidden');$('modal')
 async function simpan(e){
   e.preventDefault();const b=$('btnSimpan');b.disabled=true;b.textContent='Menyimpan...';
   const f={tanggal:$('tanggal').value,kategori:$('kategori').value,jenis:$('jenis').value,keterangan:gabungKet($('keterangan').value,$('tamu').value,$('energiBox').classList.contains('hidden')?'':$('energiPilih').value,$('energiBox').classList.contains('hidden')?0:$('energiQty').value,$('jenis').value),nominal:$('nominal').value};
-  try{const t=editRow?ALL.find(x=>x.row===editRow):null;
+  try{const t=(editRow!==null)?ALL.find(x=>String(x.row)===String(editRow)):null;
     const r=t?await API.edit(editRow,{j:t.j,n:t.n},f):await API.add(f);
     if(!r.ok)throw new Error(r.error);toast(t?'Perubahan tersimpan ✅':'Tersimpan ✅');closeModal();$('keterangan').value='';$('nominal').value='';$('tamu').value='';$('energiQty').value='';loadData()}
   catch(er){toast('Gagal menyimpan: '+er.message,true)}
   b.disabled=false;b.textContent='Simpan transaksi';
 }
 async function hapus(row,btn){
-  if(armed!==row){armed=row;btn.textContent='⚠️ Tekan lagi';setTimeout(()=>{if(armed===row){armed=null;btn.textContent='🗑️ Hapus'}},3000);return}
-  armed=null;btn.textContent='Menghapus...';const t=ALL.find(x=>x.row===row);
+  if(String(armed)!==String(row)){armed=row;btn.textContent='⚠️ Tekan lagi';setTimeout(()=>{if(String(armed)===String(row)){armed=null;btn.textContent='🗑️ Hapus'}},3000);return}
+  armed=null;btn.textContent='Menghapus...';const t=ALL.find(x=>String(x.row)===String(row));
   try{const r=await API.del(row,t.j,t.n);if(!r.ok)throw new Error(r.error);toast('Terhapus');loadData()}
   catch(er){toast('Gagal menghapus: '+er.message,true)}
 }
@@ -1090,7 +1132,9 @@ $('periode').value=BULAN[new Date().getMonth()];
 initDarkMode();
 
 if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(()=>{})}
-(async()=>{
+;(async()=>{
+  const cfg=cekConfig();
+  if(!cfg.ok){setAuthMsg(cfg.msg,false);toast(cfg.msg,true,true);return;}
   const client=initSupabase();
   if(client){
     const {data:{session}}=await client.auth.getSession();
