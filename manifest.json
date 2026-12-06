@@ -1,0 +1,15 @@
+{
+  "name": "Dashboard Operasional Driver",
+  "short_name": "Operasional",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#064e3b",
+  "theme_color": "#064e3b",
+  "icons": [
+    {
+      "src": "https://cdn-icons-png.flaticon.com/512/3097/3097180.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
