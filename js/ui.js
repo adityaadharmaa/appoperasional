@@ -89,8 +89,8 @@ function platformCard(sel) {
 }
 
 function komposisi(r) {
-  const it = [['Bensin mobil',r.bensin,1], ['Parkir mobil',r.parkir,1], ['Tol / bandara',r.tol,1], ['Komisi narik',r.komisi,1], ['Charging listrik',r.charging,1], ['Sewa mobil',r.sewaMobil,1], ['Cuci & servis',r.cs,1]]
-    .concat(Object.keys(r.pj).map(k => [/^(Bensin|Parkir|Tol \/ Bandara|Komisi|Cuci Mobil|Servis \/ Perawatan)$/.test(k) ? k + ' (pribadi)' : k, r.pj[k], 0])).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
+  const it = [['Bensin mobil',r.bensin,1], ['Parkir mobil',r.parkir,1], ['Tol / bandara',r.tol,1], ['Komisi narik',r.komisi,1], ['Iuran / fee vendor',r.iuran,1], ['Charging listrik',r.charging,1], ['Sewa mobil',r.sewaMobil,1], ['Cuci & servis',r.cs,1]]
+    .concat(Object.keys(r.pj).map(k => [/^(Bensin|Parkir|Tol \/ Bandara|Komisi|Iuran \/ Fee Vendor|Cuci Mobil|Servis \/ Perawatan)$/.test(k) ? k + ' (pribadi)' : k, r.pj[k], 0])).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
   const tot = it.reduce((s, x) => s + x[1], 0), mx = it.length ? it[0][1] : 1;
   return {
     tot: tot,
@@ -123,7 +123,7 @@ function render() {
   isiOpsiTabungan();
   const nama = (DB.set && DB.set.nama) || 'Bli Gede';
   $('sapaUser').textContent = 'Halo, ' + nama + ' 👋';
-  if (USER && USER.email) $('userBadge').textContent = USER.email + ' · Pro V16.1';
+  if (USER && USER.email) $('userBadge').textContent = USER.email + ' · Pro V16.2';
 
   const sel = $('periode').value, ann = sel === 'ANNUAL', r = ringkas(sel);
   $('badge').textContent = ann ? 'Tahun ' + TAHUN : sel;
@@ -443,7 +443,7 @@ function wawasanCard(sel, r, ann) {
   }
   const mg = mingguan(r); if (r.aktif >= 3 && mg.top !== '-') o.push('📅 Hari paling menguntungkan: <b>' + mg.top + '</b>');
   let w = null;
-  TX.filter(t => (ann || bulanDari(t) === sel) && (t.k === 'GrabCar' || t.k === 'GoCar') && ['Bensin','Charging / Listrik','Parkir','Tol / Bandara','Komisi'].indexOf(t.j) >= 0).forEach(t => { const h = r.hari[t.d]; if (h && h.g > 0) { const p = t.n / h.g; if (p >= .2 && (!w || p > w.p)) w = {t:t, p:p}; } });
+  TX.filter(t => (ann || bulanDari(t) === sel) && (t.k === 'GrabCar' || t.k === 'GoCar') && ['Bensin','Charging / Listrik','Parkir','Tol / Bandara','Komisi','Iuran / Fee Vendor'].indexOf(t.j) >= 0).forEach(t => { const h = r.hari[t.d]; if (h && h.g > 0) { const p = t.n / h.g; if (p >= .2 && (!w || p > w.p)) w = {t:t, p:p}; } });
   if (w) o.push('💸 ' + esc(w.t.j) + ' ' + rp(w.t.n) + (ketBersih(w.t) ? ' (' + esc(ketBersih(w.t)) + ')' : '') + ' memotong <b>' + Math.round(w.p * 100) + '%</b> pendapatan kotor ' + tgl(w.t.d));
   const pj = Object.keys(r.pj).filter(j => j !== 'Tagihan / Cicilan').sort((a, b) => r.pj[b] - r.pj[a])[0];
   if (pj && r.pribadi > 0) o.push('🛒 Pengeluaran pribadi terbesar: <b>' + esc(pj) + '</b> ' + rp(r.pj[pj]) + ' (' + Math.round(r.pj[pj] / r.pribadi * 100) + '%)');
@@ -705,7 +705,7 @@ async function tesKirimEmail() {
       throw new Error(data.error || ('Server error HTTP ' + res.status));
     }
     if (data.emailTerkirim === 0) {
-      throw new Error(data.detail || 'Email tidak terkirim. Pastikan alamat email sesuai akun Resend Anda.');
+      throw new Error(data.detail || 'Email tidak terkirim. Pastikan alamat email sesuai konfigurasi pengirim.');
     }
     toast('Laporan ' + data.periode + ' terkirim ke ' + email + ' ✅ (Cek Inbox / Spam)', false, true);
   } catch (er) {
