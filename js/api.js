@@ -1,4 +1,3 @@
-
 // ===== KONSTANTA & VARIABEL GLOBAL =====
 const BULAN = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
 const HARI = ['Minggu','Senin','Selasa','Rabu','Kamis','Jumat','Sabtu'];
@@ -6,7 +5,7 @@ const HARGA_BBM = 10000, HARGA_KWH = 2500, TARGET_DETAILING = 4000000;
 const BBM = ['Pertalite','Pertamax','Pertamax Turbo','Dexlite','Pertamina Dex'];
 const CHG = ['Rumah (AC)','SPKLU AC','SPKLU DC (cepat)','Lainnya'];
 const KATS = ['ALL','GrabCar','GoCar','Pribadi','Keluarga','Tabungan'];
-const BJ = ['Makan / Minum','Pengeluaran Lainnya','Kebutuhan Anak','Bensin','Charging / Listrik','Parkir','Tol / Bandara'];
+const BJ = ['Makan / Minum','Pengeluaran Lainnya','Kebutuhan Anak','Bensin','Charging / Listrik','Parkir','Tol / Bandara','Iuran / Fee Vendor'];
 const DEF = [
   {ic:'⛽',label:'Bensin',k:'GrabCar',j:'Bensin',n:150000,ket:'Beli pertalite @Pertalite'},
   {ic:'🅿️',label:'Parkir',k:'GrabCar',j:'Parkir',n:5000,ket:'Parkir'},
@@ -15,7 +14,8 @@ const DEF = [
 const IKON = {
   'Charging / Listrik':'🔌','Sewa Mobil':'🚙','Bensin':'⛽','Parkir':'🅿️',
   'Tol / Bandara':'🛣️','Makan / Minum':'🍜','Cuci Mobil':'🧽',
-  'Servis / Perawatan':'🔧','Kebutuhan Anak':'🧸','Pengeluaran Lainnya':'🛒'
+  'Servis / Perawatan':'🔧','Kebutuhan Anak':'🧸','Pengeluaran Lainnya':'🛒',
+  'Komisi':'💸','Iuran / Fee Vendor':'🎫'
 };
 
 let TAHUN = new Date().getFullYear(), TARGET_MANUAL = 0, RR = null;
