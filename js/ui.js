@@ -24,9 +24,134 @@ function isiOpsiTabungan() {
   const unik = Array.from(new Set(list));
   const grp = $('optTabungan');
   if (grp) {
-    grp.innerHTML = unik.map(n => '<option>Setor ' + esc(n) + '</option><option>Tarik ' + esc(n) + '</option>').join('');
+    grp.innerHTML = unik.map(n => '<option>Setor ' + esc(n) + '</option><option>Tarik ' + esc(n) + '</option>').join('') +
+      '<option>Tarik Tunai ATM</option><option>Setor Tunai ke Bank</option>';
     if (cur) sel.value = cur;
   }
+}
+
+function setMetodeModal(m) {
+  const val = (m === 'Tunai') ? 'Tunai' : 'Bank';
+  if ($('metodeVal')) $('metodeVal').value = val;
+  if ($('btnMetTunai')) {
+    $('btnMetTunai').className = val === 'Tunai'
+      ? 'py-2.5 px-3 rounded-xl border border-amber-400 bg-amber-50 text-amber-800 text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm'
+      : 'py-2.5 px-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-500 text-xs font-semibold flex items-center justify-center gap-1.5';
+  }
+  if ($('btnMetBank')) {
+    $('btnMetBank').className = val === 'Bank'
+      ? 'py-2.5 px-3 rounded-xl border border-sky-400 bg-sky-50 text-sky-800 text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm'
+      : 'py-2.5 px-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-500 text-xs font-semibold flex items-center justify-center gap-1.5';
+  }
+}
+
+// ===== KARTU PEMISAH SALDO TUNAI VS BANK / E-WALLET =====
+let DOMPET_SCOPE = 'periode'; // 'periode' | 'all'
+let DOMPET_TRANSFER_OPEN = false;
+
+function setDompetScope(sc) {
+  DOMPET_SCOPE = sc;
+  if (DB) $('dompetBox').innerHTML = dompetCard($('periode').value);
+}
+
+function toggleTransferDompet() {
+  DOMPET_TRANSFER_OPEN = !DOMPET_TRANSFER_OPEN;
+  if (DB) $('dompetBox').innerHTML = dompetCard($('periode').value);
+}
+
+async function simpanTransferDompet() {
+  const arah = $('tfArah').value;
+  const nom = +$('tfNom').value || 0;
+  if (!(nom > 0)) { toast('Isi nominal pindah saldo terlebih dahulu.', true); return; }
+  const btn = $('btnTfSimpan');
+  btn.disabled = true;
+  btn.textContent = 'Menyimpan...';
+  const jenis = arah === 'atm' ? 'Tarik Tunai ATM' : 'Setor Tunai ke Bank';
+  const ket = arah === 'atm' ? 'Tarik tunai dari Bank/ATM ke dompet' : 'Setor tunai dari dompet ke Bank/E-Wallet';
+  try {
+    const r = await API.add({ tanggal: iso(new Date()), kategori: 'Tabungan', jenis: jenis, keterangan: ket, nominal: nom });
+    if (!r.ok) throw new Error(r.error);
+    DOMPET_TRANSFER_OPEN = false;
+    toast(jenis + ' ' + rp(nom) + ' tersimpan ✅');
+    loadData(true);
+  } catch (er) {
+    toast('Gagal: ' + er.message, true);
+  }
+  if (btn) { btn.disabled = false; btn.textContent = 'Simpan'; }
+}
+
+function dompetCard(sel) {
+  const ann = sel === 'ANNUAL';
+  const list = DOMPET_SCOPE === 'all'
+    ? ALL
+    : TX.filter(t => ann || bulanDari(t) === sel);
+  const d = hitungDompet(list);
+
+  // Hitung sisa cicilan bulan ini untuk peringatan kecukupan saldo Bank
+  const now = new Date();
+  const ymNow = now.getFullYear() + '-' + pad(now.getMonth() + 1);
+  const sisaCicilanBln = ((DB && DB.set && DB.set.jadwal) || [])
+    .filter(x => !lunas(x) && x.d.slice(0, 7) === ymNow)
+    .reduce((s, x) => s + x.a, 0);
+
+  let infoCicilan = '';
+  if (sisaCicilanBln > 0) {
+    const kurang = sisaCicilanBln - d.bank;
+    if (kurang > 0) {
+      infoCicilan = '<div class="mt-2.5 px-3 py-2 rounded-xl bg-amber-50 text-amber-800 text-[11px] font-semibold flex justify-between items-center gap-2">' +
+        '<span>⚠️ Sisa cicilan bulan ini <b>' + rp(sisaCicilanBln) + '</b> (saldo Bank kurang <b>' + rp(kurang) + '</b>)</span>' +
+        '<button type="button" onclick="DOMPET_TRANSFER_OPEN=true;render()" class="shrink-0 underline font-bold">Setor Tunai</button>' +
+      '</div>';
+    } else {
+      infoCicilan = '<p class="mt-2 text-[10px] text-emerald-700 font-semibold">✅ Saldo Bank cukup menutup sisa cicilan bulan ini (' + rp(sisaCicilanBln) + ').</p>';
+    }
+  }
+
+  const tfForm = DOMPET_TRANSFER_OPEN
+    ? '<div class="mt-3 p-3 bg-slate-50 rounded-xl border border-slate-200/80 space-y-2">' +
+        '<p class="text-[11px] font-bold">🔄 Pindah saldo antar dompet (tidak mengubah hasil narik)</p>' +
+        '<div class="grid grid-cols-2 gap-1.5">' +
+          '<select id="tfArah" class="inp !bg-white !p-2 text-xs"><option value="atm">🏦 Bank → 💵 Tunai (Tarik ATM)</option><option value="setor">💵 Tunai → 🏦 Bank (Setor)</option></select>' +
+          '<input id="tfNom" type="number" inputmode="numeric" placeholder="Nominal (Rp)" class="inp !bg-white !p-2 text-xs">' +
+        '</div>' +
+        '<div class="flex justify-end gap-1.5">' +
+          '<button type="button" onclick="toggleTransferDompet()" class="px-3 py-1.5 rounded-lg bg-slate-200 text-slate-700 text-[11px] font-bold">Batal</button>' +
+          '<button type="button" id="btnTfSimpan" onclick="simpanTransferDompet()" class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold">Simpan</button>' +
+        '</div>' +
+      '</div>'
+    : '';
+
+  const scopeLabel = DOMPET_SCOPE === 'all' ? 'Akumulasi semua waktu' : (ann ? 'Tahun ' + TAHUN : sel);
+
+  return '<div class="card p-4">' +
+    '<div class="flex justify-between items-center gap-2 mb-2.5">' +
+      '<div>' +
+        '<h3 class="font-bold text-xs">👛 Dompet Tunai vs Saldo Bank / E-Wallet</h3>' +
+        '<p class="text-[10px] text-slate-400">' + scopeLabel + ' · setelah setor tabungan</p>' +
+      '</div>' +
+      '<div class="flex items-center gap-1.5">' +
+        '<div class="flex bg-slate-100 p-0.5 rounded-lg text-[10px] font-bold">' +
+          '<button type="button" onclick="setDompetScope(\'periode\')" class="px-2 py-1 rounded-md ' + (DOMPET_SCOPE === 'periode' ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-500') + '">' + (ann ? TAHUN : sel.slice(0, 3)) + '</button>' +
+          '<button type="button" onclick="setDompetScope(\'all\')" class="px-2 py-1 rounded-md ' + (DOMPET_SCOPE === 'all' ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-500') + '">Total</button>' +
+        '</div>' +
+        '<button type="button" onclick="toggleTransferDompet()" class="px-2 py-1 rounded-lg bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-bold" title="Catat tarik tunai ATM atau setor ke bank">🔄 Pindah</button>' +
+      '</div>' +
+    '</div>' +
+    '<div class="grid grid-cols-2 gap-2.5">' +
+      '<div class="bg-amber-50/70 border border-amber-100 rounded-2xl p-3">' +
+        '<div class="flex justify-between items-center"><span class="text-[11px] font-bold text-amber-800">💵 Tunai (Cash)</span></div>' +
+        '<p class="text-base sm:text-lg font-extrabold mt-0.5 ' + (d.tunai < 0 ? 'text-rose-600' : 'text-amber-900') + '">' + rp(d.tunai) + '</p>' +
+        '<p class="text-[10px] text-slate-500 mt-0.5">Masuk ' + singkat(d.tunaiMasuk) + ' · Keluar ' + singkat(d.tunaiKeluar) + '</p>' +
+      '</div>' +
+      '<div class="bg-sky-50/70 border border-sky-100 rounded-2xl p-3">' +
+        '<div class="flex justify-between items-center"><span class="text-[11px] font-bold text-sky-800">🏦 Bank / E-Wallet</span></div>' +
+        '<p class="text-base sm:text-lg font-extrabold mt-0.5 ' + (d.bank < 0 ? 'text-rose-600' : 'text-sky-900') + '">' + rp(d.bank) + '</p>' +
+        '<p class="text-[10px] text-slate-500 mt-0.5">Masuk ' + singkat(d.bankMasuk) + ' · Keluar ' + singkat(d.bankKeluar) + '</p>' +
+      '</div>' +
+    '</div>' +
+    infoCicilan +
+    tfForm +
+  '</div>';
 }
 
 function hitungQtyOtomatis() {
@@ -111,9 +236,17 @@ function energiChip(t) {
   return ' <span class="text-[10px] font-bold text-amber-700 bg-amber-50 px-1.5 rounded">' + (t.j === 'Bensin' ? '⛽' : '🔌') + ' ' + esc(e.tipe || '') + (e.qty ? (e.tipe ? ' · ' : '') + e.qty.toLocaleString('id-ID') + ' ' + e.sat : '') + '</span>';
 }
 
+function metodeChip(t) {
+  if (t.j === 'Jarak (KM)' || t.j === 'Jam On-Bid' || t.j === 'Tarik Tunai ATM' || t.j === 'Setor Tunai ke Bank') return '';
+  const m = metodeDari(t);
+  return m === 'Tunai'
+    ? ' <span class="text-[9px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded">💵 Tunai</span>'
+    : ' <span class="text-[9px] font-bold text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded">🏦 Bank</span>';
+}
+
 function item(t, del) {
   const rid = esc(JSON.stringify(t.row));
-  return '<div class="flex justify-between items-center gap-2 py-2.5"><div class="min-w-0"><div class="flex items-center gap-1.5"><span class="text-[10px] font-bold px-1.5 py-0.5 bg-emerald-50 text-emerald-700 rounded">' + esc(t.k) + '</span><span class="text-xs font-bold">' + esc(t.j) + '</span></div><p class="text-[11px] text-slate-500 truncate">' + (esc(ketBersih(t)) || '-') + (tamuDari(t) ? ' <span class="text-[10px] font-bold text-sky-700 bg-sky-50 px-1.5 rounded">👤 ' + esc(tamuDari(t)) + '</span>' : '') + energiChip(t) + '</p></div>' +
+  return '<div class="flex justify-between items-center gap-2 py-2.5"><div class="min-w-0"><div class="flex flex-wrap items-center gap-1"><span class="text-[10px] font-bold px-1.5 py-0.5 bg-emerald-50 text-emerald-700 rounded">' + esc(t.k) + '</span><span class="text-xs font-bold">' + esc(t.j) + '</span>' + metodeChip(t) + '</div><p class="text-[11px] text-slate-500 truncate mt-0.5">' + (esc(ketBersih(t)) || '-') + (tamuDari(t) ? ' <span class="text-[10px] font-bold text-sky-700 bg-sky-50 px-1.5 rounded">👤 ' + esc(tamuDari(t)) + '</span>' : '') + energiChip(t) + '</p></div>' +
   '<div class="text-right shrink-0"><p class="text-xs font-extrabold ' + tanda(t)[1] + '">' + tanda(t)[0] + nilaiTx(t) + '</p>' + (del ? '<div class="flex gap-2 justify-end mt-0.5"><button onclick="openModal(' + rid + ')" class="text-[10px] text-emerald-700 font-bold">✏️ Edit</button><button onclick="openModal(' + rid + ',1)" class="text-[10px] text-slate-500 font-bold">📋 Salin</button><button onclick="hapus(' + rid + ',this)" class="text-[10px] text-rose-500 font-bold">🗑️ Hapus</button></div>' : '<p class="text-[10px] text-slate-400">' + tgl(t.d) + '</p>') + '</div></div>';
 }
 
@@ -157,7 +290,7 @@ function render() {
 
   const nama = (DB.set && DB.set.nama) || 'Bli Gede';
   $('sapaUser').textContent = 'Halo, ' + nama + ' 👋';
-  if (USER && USER.email) $('userBadge').textContent = USER.email + ' · Pro V16.7';
+  if (USER && USER.email) $('userBadge').textContent = USER.email + ' · Pro V17.0';
 
   const sel = $('periode').value, ann = sel === 'ANNUAL', r = ringkas(sel);
   $('badge').textContent = ann ? 'Tahun ' + TAHUN : sel;
@@ -183,6 +316,8 @@ function render() {
   $('tgtInfo').innerHTML = cells.map(c => '<div class="bg-slate-50 rounded-xl py-2 px-1"><p class="text-[10px] text-slate-500 font-semibold leading-tight">' + c[0] + '</p><p class="text-xs font-extrabold mt-0.5">' + c[1] + '</p></div>').join('');
   $('chip').classList.toggle('hidden', !chip);
   if (chip) { $('chip').textContent = chip[0]; $('chip').className = 'text-[10px] font-bold px-2.5 py-0.5 rounded-full ' + chip[1]; }
+
+  $('dompetBox').innerHTML = dompetCard(sel);
 
   const K = [['💰','Pendapatan kotor',rp(r.g)], ['🚖','Biaya narik',rp(r.g - r.net)], ['💼','Sewa les',rp(r.sewa)], ['🎁','Pendapatan lain',rp(r.lain)], ['📅','Hari aktif',r.aktif + ' hari'], ['🛒','Belanja pribadi',rp(r.pribadi)], ['🧾','Tagihan / cicilan',rp(r.tagihan)], ['🧽','Cuci & servis',rp(r.cs)], ['⛽','Total bensin',rp(r.bensin)], ['🚗','Jarak tempuh',kmFmt(r.km)], ['⏱️','Jam on-bid',jamFmt(r.jam)], ['🏦','Sisa ditabung',rp(r.sisa),r.sisa < 0 ? 'text-rose-600' : 'text-emerald-700']].concat((r.charging > 0 || r.sewaMobil > 0) ? [['⚡','Charging listrik',rp(r.charging)], ['🚙','Sewa mobil',rp(r.sewaMobil)]] : []);
   $('kpi').innerHTML = K.map(x => '<div class="card p-3.5"><p class="lbl">' + x[0] + ' ' + x[1] + '</p><p class="text-[15px] font-extrabold mt-1 ' + (x[3] || '') + '">' + x[2] + '</p></div>').join('');
@@ -214,7 +349,7 @@ function renderTx() {
   const sel = $('periode').value, q = $('cari').value.toLowerCase();
   $('pills').innerHTML = KATS.map(k => '<button onclick="kat=\'' + k + '\';limit=40;renderTx()" class="px-3 py-1 rounded-full whitespace-nowrap ' + (k === kat ? 'bg-emerald-600 text-white font-bold' : 'bg-slate-100 text-slate-600 font-semibold') + '">' + (k === 'ALL' ? 'Semua' : k) + '</button>').join('');
   const inPeriode = TX.filter(t => sel === 'ANNUAL' || bulanDari(t) === sel);
-  const arr = inPeriode.filter(t => (kat === 'ALL' || t.k === kat) && (!q || (t.j + ' ' + t.ket + ' ' + t.k).toLowerCase().indexOf(q) >= 0));
+  const arr = inPeriode.filter(t => (kat === 'ALL' || t.k === kat) && (!q || (t.j + ' ' + t.ket + ' ' + t.k + ' ' + metodeDari(t)).toLowerCase().indexOf(q) >= 0));
   $('cnt').textContent = arr.length + ' Data';
   if (!arr.length) { $('list').innerHTML = '<p class="text-center text-xs text-slate-400 py-8">Tidak ada transaksi untuk filter ini.</p>'; return; }
   let html = '', last = '';
@@ -294,7 +429,7 @@ async function timer(a) {
 }
 
 function hitungQuick() {
-  const batas = iso(new Date(Date.now() - 90 * 864e5)), m = {}, skip = ['Pendapatan Kotor','Jam On-Bid','Jarak (KM)','Tagihan / Cicilan'];
+  const batas = iso(new Date(Date.now() - 90 * 864e5)), m = {}, skip = ['Pendapatan Kotor','Jam On-Bid','Jarak (KM)','Tagihan / Cicilan','Tarik Tunai ATM','Setor Tunai ke Bank'];
   ALL.forEach(t => {
     if (t.d < batas || skip.indexOf(t.j) >= 0 || /^Pendapatan/.test(t.j) || t.k === 'Tabungan' || /sewa les/i.test(t.j)) return;
     const key = t.k + '|' + t.j + '|' + t.n, x = m[key] || (m[key] = {k:t.k, j:t.j, n:t.n, c:0, kt:{}});
@@ -323,11 +458,13 @@ async function cepat(i, btn) {
 async function trip(tip) {
   const n = +$('tripN').value; if (!(n > 0)) { toast('Isi nominal dulu', true); return; }
   if (sibuk) return; sibuk = true;
-  const h = iso(new Date()), ket = tip ? 'Tips' : 'Trip ' + (jumlahTrip(h) + 1);
+  const met = $('tripM') ? $('tripM').value : 'Bank';
+  const h = iso(new Date()), baseKet = tip ? 'Tips' : 'Trip ' + (jumlahTrip(h) + 1);
+  const ket = baseKet + ' $' + met;
   try {
     const r = await API.add({tanggal:h, kategori:$('tripK').value, jenis:'Pendapatan Kotor', keterangan:ket, nominal:n});
     if (!r.ok) throw new Error(r.error);
-    $('tripN').value = ''; toast(ket + ' ' + rp(n) + ' tersimpan ✅');
+    $('tripN').value = ''; toast(baseKet + ' (' + met + ') ' + rp(n) + ' tersimpan ✅');
     loadData();
   } catch (er) { toast('Gagal: ' + er.message, true); }
   sibuk = false;
@@ -403,8 +540,15 @@ function initDarkMode() {
   if (v === '1') { document.body.classList.add('dark'); $('btnDark').textContent = '☀️ Mode Terang'; }
 }
 
-function ubahJenis() {
+function ubahJenis(autoMet) {
   const j = $('jenis').value, b = $('energiBox');
+  const metBox = $('metodeBox');
+  const noMet = (j === 'Jarak (KM)' || j === 'Jam On-Bid' || j === 'Tarik Tunai ATM' || j === 'Setor Tunai ke Bank');
+  if (metBox) metBox.classList.toggle('hidden', noMet);
+  if (autoMet && !noMet) {
+    setMetodeModal(metodeDefault($('kategori').value, j, ''));
+  }
+
   if (j !== 'Bensin' && j !== 'Charging / Listrik') { b.classList.add('hidden'); return; }
   const bensin = j === 'Bensin', L = bensin ? BBM : CHG, cur = $('energiPilih').value;
   $('energiLbl').textContent = bensin ? 'Jenis BBM' : 'Sumber charging';
@@ -920,7 +1064,7 @@ function catatDariTour() {
   openModal();
   $('kategori').value = 'Pribadi';
   $('jenis').value = 'Pendapatan Tamu Offline';
-  ubahJenis();
+  ubahJenis(true);
   $('keterangan').value = ruteTxt + (km > 0 ? ' (' + km + ' KM)' : '');
   $('tamu').value = tm;
   $('nominal').value = hg > 0 ? hg : '';
@@ -1158,7 +1302,7 @@ function tujuanCard(r) {
   }).join(''));
 }
 
-function setor(n) { openModal(); $('kategori').value = 'Tabungan'; isiOpsiTabungan(); $('jenis').value = 'Setor ' + n; }
+function setor(n) { openModal(); $('kategori').value = 'Tabungan'; isiOpsiTabungan(); $('jenis').value = 'Setor ' + n; ubahJenis(true); }
 
 // ===== SINKRONISASI DATA, CACHE INSTAN & TAHUN =====
 const CACHE_KEY = 'dash_cache_v1';
@@ -1240,9 +1384,12 @@ function openModal(row, salin) {
     }
     sel.value = t.j;
     $('keterangan').value = ketBersih(t); $('nominal').value = t.n;
+    setMetodeModal(metodeDari(t));
+  } else {
+    setMetodeModal(metodeDefault($('kategori').value, $('jenis').value, ''));
   }
   $('tamu').value = t ? tamuDari(t) : ''; $('tamuList').innerHTML = daftarTamu().map(n => '<option value="' + esc(n) + '">').join('');
-  ubahJenis(); $('energiPilih').value = ''; $('energiQty').value = '';
+  ubahJenis(!t); $('energiPilih').value = ''; $('energiQty').value = '';
   if (t) { const e = energiDari(t); if (e.tipe) $('energiPilih').value = e.tipe; if (e.qty) $('energiQty').value = e.qty; }
   $('modal').classList.remove('hidden'); $('modal').classList.add('flex');
 }
@@ -1251,7 +1398,16 @@ function closeModal() { editRow = null; $('modal').classList.add('hidden'); $('m
 
 async function simpan(e) {
   e.preventDefault(); const b = $('btnSimpan'); b.disabled = true; b.textContent = 'Menyimpan...';
-  const f = {tanggal:$('tanggal').value, kategori:$('kategori').value, jenis:$('jenis').value, keterangan:gabungKet($('keterangan').value, $('tamu').value, $('energiBox').classList.contains('hidden') ? '' : $('energiPilih').value, $('energiBox').classList.contains('hidden') ? 0 : $('energiQty').value, $('jenis').value), nominal:$('nominal').value};
+  const jVal = $('jenis').value;
+  const noMet = (jVal === 'Jarak (KM)' || jVal === 'Jam On-Bid' || jVal === 'Tarik Tunai ATM' || jVal === 'Setor Tunai ke Bank');
+  const metVal = noMet ? '' : ($('metodeVal') ? $('metodeVal').value : 'Bank');
+  const f = {
+    tanggal:$('tanggal').value,
+    kategori:$('kategori').value,
+    jenis:jVal,
+    keterangan:gabungKet($('keterangan').value, $('tamu').value, $('energiBox').classList.contains('hidden') ? '' : $('energiPilih').value, $('energiBox').classList.contains('hidden') ? 0 : $('energiQty').value, jVal, metVal),
+    nominal:$('nominal').value
+  };
   try {
     const t = (editRow !== null) ? ALL.find(x => String(x.row) === String(editRow)) : null;
     const r = t ? await API.edit(editRow, {j:t.j, n:t.n}, f) : await API.add(f);
@@ -1395,9 +1551,11 @@ function cetakRekap() {
 
 function kirimWA() {
   if (!DB) return; const sel = $('periode').value, r = ringkas(sel);
+  const d = hitungDompet(sel === 'ANNUAL' ? TX : TX.filter(t => bulanDari(t) === sel));
   const teks = '*📊 REKAP OPERASIONAL (' + (sel === 'ANNUAL' ? 'TAHUN ' + TAHUN : sel.toUpperCase()) + ')*\n------------------------------------\n' +
   '💰 Hasil Narik Bersih: ' + rp(r.net) + '\n⛽ Total Bensin/Listrik: ' + rp(r.bensin + r.charging) + '\n🚗 Total Jarak: ' + kmFmt(r.km) + '\n⏱️ Jam On-Bid: ' + jamFmt(r.jam) +
-  '\n⚡ Bersih/Jam: ' + rp(r.rateJam) + '\n💼 Sewa Les: ' + rp(r.sewa) + '\n🛒 Belanja Pribadi: ' + rp(r.pribadi + r.tagihan) + '\n🏦 Sisa Ditabung: ' + rp(r.sisa) + '\n------------------------------------\n_Dicatat via Web App Operasional_';
+  '\n⚡ Bersih/Jam: ' + rp(r.rateJam) + '\n💼 Sewa Les: ' + rp(r.sewa) + '\n🛒 Belanja Pribadi: ' + rp(r.pribadi + r.tagihan) + '\n🏦 Sisa Ditabung: ' + rp(r.sisa) +
+  '\n💵 Saldo Tunai: ' + rp(d.tunai) + ' | 🏦 Bank/App: ' + rp(d.bank) + '\n------------------------------------\n_Dicatat via Web App Operasional_';
   window.open('https://wa.me/?text=' + encodeURIComponent(teks), '_blank');
 }
 
