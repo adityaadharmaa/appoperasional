@@ -123,7 +123,7 @@ function render() {
   isiOpsiTabungan();
   const nama = (DB.set && DB.set.nama) || 'Bli Gede';
   $('sapaUser').textContent = 'Halo, ' + nama + ' 👋';
-  if (USER && USER.email) $('userBadge').textContent = USER.email + ' · Pro V16.3';
+  if (USER && USER.email) $('userBadge').textContent = USER.email + ' · Pro V16.4';
 
   const sel = $('periode').value, ann = sel === 'ANNUAL', r = ringkas(sel);
   $('badge').textContent = ann ? 'Tahun ' + TAHUN : sel;
@@ -174,12 +174,16 @@ function render() {
       ['Jarak terjauh', r.topKm ? tgl(r.topKm.d) : '-', r.topKm ? kmFmt(r.topKm.v) : ''], ['Rata-rata jam/hari', jamFmt(r.aktif ? r.jam / r.aktif : 0), 'Per hari narik']])) +
     sec('🧾 Ke mana uang pergi', 'Total pengeluaran ' + rp(kp.tot), kp.html) +
     sec('📅 Rata-rata bersih per hari', 'Hari tersibuk: ' + mg.top, mg.svg) +
-    energiCard(sel) + jamCard() + tamuCard();
+    energiCard(sel) + jamCard();
+
   $('gamifikasiBox').innerHTML = gamifikasiCard(sel, r);
   $('wawasanBox').innerHTML = wawasanCard(sel, r, ann);
-  $('tourEstimatorBox').innerHTML = tourEstimatorCard(r); hitungTour();
-  $('cicilanTabBox').innerHTML = cicilanCard(sel) + simulatorCard() + tujuanCard(r); simulasi();
-  notif(r, ann); renderTx();
+  $('tourTabBox').innerHTML = tourEstimatorCard(r) + tamuCard();
+  hitungTour();
+  $('cicilanTabBox').innerHTML = cicilanCard(sel) + simulatorCard() + tujuanCard(r);
+  simulasi();
+  notif(r, ann);
+  renderTx();
 }
 
 function renderTx() {
@@ -200,9 +204,9 @@ function renderTx() {
 }
 
 function tab(n) {
-  ['beranda','riwayat','cicilan','analisis'].forEach(t => {
+  ['beranda','riwayat','tour','cicilan','analisis'].forEach(t => {
     $('tab-' + t).classList.toggle('hidden', t !== n);
-    $('nav-' + t).className = 'flex flex-col items-center text-[10px] ' + (t === n ? 'text-emerald-700 font-bold' : 'text-slate-400 font-semibold');
+    $('nav-' + t).className = 'flex flex-col items-center text-[10px] min-w-[46px] ' + (t === n ? 'text-emerald-700 font-bold' : 'text-slate-400 font-semibold');
     $('tnav-' + t).className = 'px-4 py-2 rounded-xl text-xs font-bold ' + (t === n ? 'bg-white text-emerald-800' : 'text-emerald-100 hover:bg-emerald-800');
   });
   window.scrollTo(0, 0);
@@ -398,15 +402,26 @@ function energiCard(sel) {
 }
 
 function tamuCard() {
-  const m = {};
-  ALL.forEach(t => {
-    const n = tamuDari(t); if (!n) return;
-    const o = m[n] || (m[n] = {n:n, masuk:0, kom:0, c:0, d:''});
-    if (t.j === 'Komisi') o.kom += t.n; else if (jenisTx(t) === 'masuk') { o.masuk += t.n; o.c++; }
-    if (t.d > o.d) o.d = t.d;
-  });
-  const L = Object.keys(m).map(k => m[k]).sort((a, b) => b.masuk - a.masuk);
-  return sec('👤 Tamu langganan', 'Isi kolom Tamu saat mencatat pendapatan atau komisi. Total dari semua tahun.', L.length ? L.map(x => '<div class="flex justify-between items-center text-xs py-1.5 border-b border-slate-100 last:border-0"><span><b>' + esc(x.n) + '</b><br><span class="text-slate-400">' + x.c + ' transaksi · terakhir ' + tgl(x.d) + '</span></span><span class="text-right"><b>' + rp(x.masuk - x.kom) + '</b><br><span class="text-[10px] text-slate-400">' + rp(x.masuk) + (x.kom ? ' − komisi ' + rp(x.kom) : '') + '</span></span></div>').join('') : '<p class="text-xs text-slate-400">Belum ada tamu berlabel.</p>');
+  let L = [];
+  if (DB && DB.rpcStats && Array.isArray(DB.rpcStats.tamu_stats)) {
+    L = DB.rpcStats.tamu_stats.map(x => ({
+      n: x.n,
+      masuk: Number(x.masuk) || 0,
+      kom: Number(x.kom) || 0,
+      c: Number(x.c) || 0,
+      d: x.d || ''
+    }));
+  } else {
+    const m = {};
+    ALL.forEach(t => {
+      const n = tamuDari(t); if (!n) return;
+      const o = m[n] || (m[n] = {n:n, masuk:0, kom:0, c:0, d:''});
+      if (t.j === 'Komisi') o.kom += t.n; else if (jenisTx(t) === 'masuk') { o.masuk += t.n; o.c++; }
+      if (t.d > o.d) o.d = t.d;
+    });
+    L = Object.keys(m).map(k => m[k]).sort((a, b) => b.masuk - a.masuk);
+  }
+  return sec('👤 Tamu langganan', 'Isi kolom Tamu saat mencatat pendapatan atau komisi. Total dari semua tahun.', L.length ? L.map(x => '<div class="flex justify-between items-center text-xs py-1.5 border-b border-slate-100 last:border-0"><span><b>' + esc(x.n) + '</b><br><span class="text-slate-400">' + x.c + ' transaksi · terakhir ' + (x.d ? tgl(x.d) : '-') + '</span></span><span class="text-right"><b>' + rp(x.masuk - x.kom) + '</b><br><span class="text-[10px] text-slate-400">' + rp(x.masuk) + (x.kom ? ' − komisi ' + rp(x.kom) : '') + '</span></span></div>').join('') : '<p class="text-xs text-slate-400">Belum ada tamu berlabel.</p>');
 }
 
 function jamCard() {
@@ -453,16 +468,59 @@ function wawasanCard(sel, r, ann) {
 let TOUR_BKM = 800;
 function tourEstimatorCard(r) {
   TOUR_BKM = r.energiKm > 0 ? r.energiKm : 800;
-  return sec('🏝️ Estimator tour & trip tamu offline', 'Cek apakah harga tawaran layak. Energi memakai rata-rata Rp' + Math.round(TOUR_BKM) + '/KM periode ini.',
-   '<div class="grid grid-cols-2 gap-2"><div><label class="lbl">Tipe trip</label><select id="tourTipe" onchange="hitungTour()" class="inp mt-1"><option value="half">Half day (6 jam)</option><option value="full" selected>Full day (12 jam)</option><option value="drop">Transfer / antar</option></select></div><div><label class="lbl">Perkiraan jarak (KM)</label><input id="tourKm" type="number" value="100" oninput="hitungTour()" class="inp mt-1"></div><div><label class="lbl">Parkir + tol (Rp)</label><input id="tourParkir" type="number" value="20000" oninput="hitungTour()" class="inp mt-1"></div><div><label class="lbl">Harga tawaran (Rp)</label><input id="tourHarga" type="number" value="600000" oninput="hitungTour()" class="inp mt-1"></div></div><div id="tourResult" class="bg-slate-50 rounded-xl p-3 mt-3 space-y-1.5 text-xs"></div>');
+  const tamuOpts = daftarTamu().map(n => '<option value="' + esc(n) + '">').join('');
+  return sec('🏝️ Estimator tour & trip tamu offline', 'Hitung kelayakan tarif sebelum deal. Energi memakai rata-rata Rp' + Math.round(TOUR_BKM) + '/KM periode ini.',
+   '<div class="grid grid-cols-2 gap-2">' +
+     '<div><label class="lbl">Tipe trip</label><select id="tourTipe" onchange="hitungTour()" class="inp mt-1"><option value="half">Half day (6 jam)</option><option value="full" selected>Full day (12 jam)</option><option value="drop">Transfer / antar</option></select></div>' +
+     '<div><label class="lbl">Perkiraan jarak (KM)</label><input id="tourKm" type="number" inputmode="numeric" value="100" oninput="hitungTour()" class="inp mt-1"></div>' +
+     '<div><label class="lbl">Parkir + tol + tiket (Rp)</label><input id="tourParkir" type="number" inputmode="numeric" value="20000" oninput="hitungTour()" class="inp mt-1"></div>' +
+     '<div><label class="lbl">Komisi guide/agen (Rp)</label><input id="tourKomisi" type="number" inputmode="numeric" value="0" oninput="hitungTour()" class="inp mt-1"></div>' +
+     '<div><label class="lbl">Harga tawaran (Rp)</label><input id="tourHarga" type="number" inputmode="numeric" value="650000" oninput="hitungTour()" class="inp mt-1"></div>' +
+     '<div><label class="lbl">Nama tamu (opsional)</label><input id="tourTamu" list="tourTamuList" placeholder="Mis. Mr. John" class="inp mt-1"><datalist id="tourTamuList">' + tamuOpts + '</datalist></div>' +
+   '</div>' +
+   '<div id="tourResult" class="bg-slate-50 rounded-xl p-3.5 mt-3 space-y-1.5 text-xs border border-slate-100"></div>');
 }
 
 function hitungTour() {
   if (!$('tourKm')) return;
-  const tp = $('tourTipe').value, km = +$('tourKm').value || 0, pk = +$('tourParkir').value || 0, hg = +$('tourHarga').value || 0;
-  const jam = tp === 'half' ? 6 : tp === 'full' ? 12 : Math.max(1, Math.round(km / 30)), bs = Math.round(km * TOUR_BKM), bersih = hg - bs - pk, rate = Math.round(bersih / jam);
+  const tp = $('tourTipe').value, km = +$('tourKm').value || 0, pk = +$('tourParkir').value || 0, kmz = +$('tourKomisi').value || 0, hg = +$('tourHarga').value || 0;
+  const jam = tp === 'half' ? 6 : tp === 'full' ? 12 : Math.max(1, Math.round(km / 30)), bs = Math.round(km * TOUR_BKM), bersih = hg - bs - pk - kmz, rate = Math.round(bersih / jam);
   const st = rate >= 45000 ? ['Sangat untung 🎉', 'bg-emerald-100 text-emerald-800'] : rate >= 30000 ? ['Harga ideal ✅', 'bg-sky-100 text-sky-800'] : rate >= 18000 ? ['Tipis, nego lagi ⚠️', 'bg-amber-100 text-amber-800'] : ['Kurang layak ❌', 'bg-rose-100 text-rose-800'];
-  $('tourResult').innerHTML = '<div class="flex justify-between items-center"><b>Proyeksi hasil</b><span class="text-[10px] font-bold px-2 py-0.5 rounded-full ' + st[1] + '">' + st[0] + '</span></div><div class="flex justify-between"><span>Energi (' + km + ' KM)</span><b>' + rp(bs) + '</b></div><div class="flex justify-between"><span>Parkir + tol</span><b>' + rp(pk) + '</b></div><div class="flex justify-between text-emerald-700"><span>Bersih untuk Bli</span><b>' + rp(bersih) + '</b></div><div class="flex justify-between text-[11px] text-slate-500"><span>Per jam (' + jam + ' jam)</span><b>' + rp(rate) + '/jam</b></div>';
+  $('tourResult').innerHTML =
+    '<div class="flex justify-between items-center"><b>Proyeksi hasil bersih</b><span class="text-[10px] font-bold px-2 py-0.5 rounded-full ' + st[1] + '">' + st[0] + '</span></div>' +
+    '<div class="flex justify-between"><span>Estimasi BBM / listrik (' + km + ' KM)</span><b>' + rp(bs) + '</b></div>' +
+    '<div class="flex justify-between"><span>Parkir + tol + tiket</span><b>' + rp(pk) + '</b></div>' +
+    (kmz > 0 ? '<div class="flex justify-between"><span>Komisi guide / agen</span><b>' + rp(kmz) + '</b></div>' : '') +
+    '<div class="flex justify-between text-emerald-700 pt-1 border-t border-slate-200/70"><span>Bersih untuk Bli</span><b class="text-sm">' + rp(bersih) + '</b></div>' +
+    '<div class="flex justify-between text-[11px] text-slate-500"><span>Pendapatan per jam (' + jam + ' jam)</span><b>' + rp(rate) + '/jam</b></div>' +
+    '<div class="grid grid-cols-2 gap-2 pt-2">' +
+      '<button type="button" onclick="catatDariTour()" class="py-2 px-2 rounded-xl bg-emerald-600 text-white font-bold text-[11px]">✅ Deal! Catat Trip</button>' +
+      '<button type="button" onclick="kirimPenawaranTour()" class="py-2 px-2 rounded-xl bg-white text-emerald-700 border border-emerald-200 font-bold text-[11px]">📲 Kirim Penawaran WA</button>' +
+    '</div>';
+}
+
+function catatDariTour() {
+  const tp = $('tourTipe').value, km = +$('tourKm').value || 0, hg = +$('tourHarga').value || 0, tm = ($('tourTamu').value || '').trim();
+  const labelTp = tp === 'half' ? 'Half Day Tour' : tp === 'full' ? 'Full Day Tour' : 'Airport / Transfer';
+  openModal();
+  $('kategori').value = 'Pribadi';
+  $('jenis').value = 'Pendapatan Tamu Offline';
+  ubahJenis();
+  $('keterangan').value = labelTp + (km > 0 ? ' (' + km + ' KM)' : '');
+  $('tamu').value = tm;
+  $('nominal').value = hg > 0 ? hg : '';
+}
+
+function kirimPenawaranTour() {
+  const tp = $('tourTipe').value, km = +$('tourKm').value || 0, hg = +$('tourHarga').value || 0, tm = ($('tourTamu').value || '').trim();
+  const labelTp = tp === 'half' ? 'Half Day Private Tour (6 Hours)' : tp === 'full' ? 'Full Day Private Tour (12 Hours)' : 'Private Airport / Hotel Transfer';
+  const teks = (tm ? 'Halo ' + tm + ',\n\n' : 'Halo,\n\n') +
+    'Berikut penawaran layanan Private Car & Driver di Bali:\n' +
+    '• Paket: ' + labelTp + '\n' +
+    (km > 0 ? '• Estimasi Rute: ~' + km + ' KM\n' : '') +
+    '• Tarif All-In (Mobil + Driver + BBM): *' + rp(hg) + '*\n\n' +
+    'Terima kasih, ditunggu konfirmasinya!';
+  window.open('https://wa.me/?text=' + encodeURIComponent(teks), '_blank');
 }
 
 let SIM = {};
@@ -535,7 +593,19 @@ function pilihTrenBulan(i) { TREN_BULAN = (TREN_BULAN === i) ? null : i; render(
 function bukaBulanDariTren(i) { $('periode').value = BULAN[i]; render(); tab('beranda'); }
 
 function tren12BulanCard() {
+  const useRpc = DB && DB.rpcStats && Array.isArray(DB.rpcStats.tren_12_bulan) && Number(DB.rpcStats.tahun) === TAHUN;
   const data = BULAN.map((b, i) => {
+    if (useRpc && DB.rpcStats.tren_12_bulan[i]) {
+      const s = DB.rpcStats.tren_12_bulan[i];
+      return {
+        i:i, b:b,
+        r:{ net:Number(s.net) || 0, aktif:Number(s.aktif) || 0 },
+        masuk:Number(s.masuk) || 0,
+        keluar:Number(s.keluar) || 0,
+        perHari:Number(s.perHari) || 0,
+        sisa:Number(s.sisa) || 0
+      };
+    }
     const r = ringkas(b);
     const masuk = r.net + r.sewa + r.lain;
     const keluar = r.pribadi + r.tagihan + r.cs;
@@ -692,7 +762,15 @@ function pasangTahun() {
   TX = ALL.filter(t => +t.d.slice(0, 4) === TAHUN); render(); renderTimer(); renderHariIni();
 }
 
-function gantiTahun() { TAHUN = +$('tahun').value; TX = ALL.filter(t => +t.d.slice(0, 4) === TAHUN); render(); }
+async function gantiTahun() {
+  TAHUN = +$('tahun').value;
+  TX = ALL.filter(t => +t.d.slice(0, 4) === TAHUN);
+  if (DB) {
+    const st = await API.loadStats(TAHUN);
+    if (st) DB.rpcStats = st;
+  }
+  render();
+}
 
 // ===== MODAL TRANSAKSI & PENGATURAN =====
 function openModal(row, salin) {
