@@ -1,4 +1,4 @@
-const CACHE_NAME = 'operasional-v17-0';
+const CACHE_NAME = 'operasional-v17-1';
 const CDN_HOSTS = ['cdn.tailwindcss.com', 'cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
 self.addEventListener('install', event => {
@@ -19,12 +19,13 @@ self.addEventListener('fetch', event => {
 
   const url = new URL(req.url);
 
-  // Jangan pernah cache API Supabase, Vercel API, atau Peta/GPS
+  // Jangan pernah cache API Supabase, Vercel API/Speed Insights, atau Peta/GPS
   if (
     url.hostname.includes('supabase.co') ||
     url.hostname.includes('openstreetmap.org') ||
     url.hostname.includes('project-osrm.org') ||
-    url.pathname.startsWith('/api/')
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/_vercel/')
   ) {
     return;
   }
