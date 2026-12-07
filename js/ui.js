@@ -1,4 +1,3 @@
-
 // ===== KOMPONEN VISUAL & GRAFIK =====
 const singkat = n => { const a = Math.abs(n); if (a >= 1e6) return (n / 1e6).toFixed(2).replace(/\.?0+$/, '').replace('.', ',') + 'jt'; if (a >= 1e3) return Math.round(n / 1e3) + 'rb'; return String(Math.round(n)); };
 
@@ -124,7 +123,7 @@ function render() {
   isiOpsiTabungan();
   const nama = (DB.set && DB.set.nama) || 'Bli Gede';
   $('sapaUser').textContent = 'Halo, ' + nama + ' 👋';
-  if (USER && USER.email) $('userBadge').textContent = USER.email + ' · Pro V16.0';
+  if (USER && USER.email) $('userBadge').textContent = USER.email + ' · Pro V16.1';
 
   const sel = $('periode').value, ann = sel === 'ANNUAL', r = ringkas(sel);
   $('badge').textContent = ann ? 'Tahun ' + TAHUN : sel;
@@ -638,6 +637,7 @@ function hapusGoalRow(i) { editGoals.splice(i, 1); renderGoalsEditor(); }
 function bukaSet() {
   const s = (DB && DB.set) || {bills:[], budgets:{}, energi:{}};
   $('setNama').value = s.nama || 'Bli Gede';
+  $('setEmail').value = s.email || (USER && USER.email) || '';
   $('setJadwal').value = (s.jadwal || []).filter(x => !lunas(x)).map(x => x.n + ' ' + x.d.slice(8) + '/' + x.d.slice(5, 7) + '/' + x.d.slice(0, 4) + ' ' + x.a).join('\n');
   editGoals = getGoalList().map(x => ({n:x.n, t:+x.t || 0, d:x.d || '', orig:x.n}));
   renderGoalsEditor();
@@ -668,12 +668,50 @@ async function simpanSet() {
       await sb.from('transactions').update({jenis:'Setor ' + rn.neu}).eq('user_id', USER.id).eq('jenis', 'Setor ' + rn.old);
       await sb.from('transactions').update({jenis:'Tarik ' + rn.neu}).eq('user_id', USER.id).eq('jenis', 'Tarik ' + rn.old);
     }
-    const r = await API.set({nama:$('setNama').value.trim() || 'Bli Gede', bills:bills, budgets:budgets, goals:{list:cleanGoals}, energi:energi, jadwal:J.list, target:+$('setTarget').value || 0});
+    const r = await API.set({
+      nama:$('setNama').value.trim() || 'Bli Gede',
+      email:$('setEmail').value.trim(),
+      bills:bills,
+      budgets:budgets,
+      goals:{list:cleanGoals},
+      energi:energi,
+      jadwal:J.list,
+      target:+$('setTarget').value || 0
+    });
     if (!r.ok) throw new Error(r.error);
     toast(J.salah ? 'Tersimpan, ' + J.salah + ' baris jadwal diabaikan (format salah)' : 'Pengaturan tersimpan ✅', !!J.salah);
     tutupSet(); loadData();
   } catch (er) { toast('Gagal: ' + er.message, true); }
   btn.disabled = false; btn.textContent = 'Simpan pengaturan';
+}
+
+async function tesKirimEmail() {
+  const email = ($('setEmail').value || '').trim();
+  if (!email || email.indexOf('@') < 0) {
+    toast('Isi alamat email yang valid terlebih dahulu.', true);
+    return;
+  }
+  const btn = $('btnTesEmail');
+  btn.disabled = true;
+  btn.textContent = 'Mengirim...';
+  try {
+    await API.set({ email: email });
+    if (DB && DB.set) DB.set.email = email;
+
+    const res = await fetch('/api/laporan-bulanan?tes=1');
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || ('Server error HTTP ' + res.status));
+    }
+    if (data.emailTerkirim === 0) {
+      throw new Error(data.detail || 'Email tidak terkirim. Pastikan alamat email sesuai akun Resend Anda.');
+    }
+    toast('Laporan ' + data.periode + ' terkirim ke ' + email + ' ✅ (Cek Inbox / Spam)', false, true);
+  } catch (er) {
+    toast('Gagal kirim email: ' + er.message, true, true);
+  }
+  btn.disabled = false;
+  btn.textContent = 'Tes Kirim';
 }
 
 // ===== EKSPOR CSV, CETAK REKAP & WHATSAPP =====
