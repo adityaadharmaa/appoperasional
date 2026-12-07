@@ -17,9 +17,6 @@ const tamuDari = t => {
 
 function metodeDefault(k, j, ket) {
   if (j === 'Tarik Tunai ATM') return 'Tunai';
-  if (j === 'Setor Tunai ke Bank') return 'Bank';
-  const tunaiJenis = ['Parkir','Makan / Minum','Cuci Mobil','Kebutuhan Anak','Pengeluaran Lainnya','Pendapatan Tamu Offline','Bensin'];
-  if (tunaiJenis.indexOf(j) >= 0) return 'Tunai';
   return 'Bank';
 }
 
