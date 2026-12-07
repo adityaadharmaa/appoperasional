@@ -1,4 +1,3 @@
-
 // ===== PARSER TAG KETERANGAN (#Tamu, @Energi, ~Qty) =====
 const ketBersih = t => (t.ket || '').replace(/\s*[#@][^\s#@~]+/g, '').replace(/\s*~[\d.,]+\s*(?:L|kWh)\b/gi, '').replace(/\s+/g, ' ').trim();
 
@@ -30,7 +29,7 @@ function daftarTamu() {
 }
 
 // ===== KLASIFIKASI & HELPER TRANSAKSI =====
-const spend = (r, j) => (r.pj[j] || 0) + ({'Bensin':r.bensin, 'Parkir':r.parkir, 'Tol / Bandara':r.tol, 'Komisi':r.komisi, 'Charging / Listrik':r.charging}[j] || 0);
+const spend = (r, j) => (r.pj[j] || 0) + ({'Bensin':r.bensin, 'Parkir':r.parkir, 'Tol / Bandara':r.tol, 'Komisi':r.komisi, 'Iuran / Fee Vendor':r.iuran, 'Charging / Listrik':r.charging}[j] || 0);
 const nilaiTx = t => t.j === 'Jarak (KM)' ? kmFmt(t.n) : t.j === 'Jam On-Bid' ? jamFmt(t.n) : rp(t.n);
 const jenisTx = t => (t.j === 'Jarak (KM)' || t.j === 'Jam On-Bid') ? 'metrik' : t.k === 'Tabungan' ? 'tabungan' : (t.j === 'Pendapatan Kotor' || /sewa les/i.test(t.j) || /^Pendapatan (Tamu|Lain)/.test(t.j)) ? 'masuk' : 'keluar';
 const tanda = t => ({masuk:['+','text-emerald-700'], keluar:['-','text-rose-600'], tabungan:['','text-sky-600'], metrik:['','text-slate-700']})[jenisTx(t)];
@@ -46,7 +45,7 @@ function jumlahTrip(d) {
 
 // ===== PERHITUNGAN UTAMA OPERASIONAL & KEUANGAN =====
 function hitung(list) {
-  const a = {charging:0, sewaMobil:0, kwh:0, liter:0, komisi:0, lain:0, g:0, bensin:0, parkir:0, tol:0, cs:0, km:0, jam:0, pribadi:0, tagihan:0, hari:{}, pj:{}};
+  const a = {charging:0, sewaMobil:0, kwh:0, liter:0, komisi:0, iuran:0, lain:0, g:0, bensin:0, parkir:0, tol:0, cs:0, km:0, jam:0, pribadi:0, tagihan:0, hari:{}, pj:{}};
   list.forEach(t => {
     const j = t.j || '';
     if (/^Pendapatan (Tamu|Lain)/.test(j)) { a.lain += t.n; return; }
@@ -62,6 +61,7 @@ function hitung(list) {
       else if (j === 'Parkir') { a.parkir += t.n; h.o += t.n; }
       else if (j === 'Tol / Bandara') { a.tol += t.n; h.o += t.n; }
       else if (j === 'Komisi') { a.komisi += t.n; h.o += t.n; }
+      else if (j === 'Iuran / Fee Vendor') { a.iuran += t.n; h.o += t.n; }
       else if (j === 'Charging / Listrik') {
         a.charging += t.n; h.o += t.n;
         const e = energiDari(t);
@@ -79,7 +79,7 @@ function hitung(list) {
       a.pj[j] = (a.pj[j] || 0) + t.n;
     }
   });
-  a.net = a.g - a.bensin - a.parkir - a.tol - a.komisi - a.charging - a.sewaMobil;
+  a.net = a.g - a.bensin - a.parkir - a.tol - a.komisi - a.iuran - a.charging - a.sewaMobil;
   const ds = Object.keys(a.hari).filter(d => a.hari[d].g > 0);
   a.aktif = ds.length;
   const best = f => ds.reduce((b, d) => { const v = f(a.hari[d]); return v > (b ? b.v : 0) ? {d:d, v:v} : b; }, null);
@@ -105,7 +105,7 @@ function ringkas(sel) {
   r.hasilKm = r.km ? r.net / r.km : 0;
   r.kmL = r.liter > 0 ? r.km / r.liter : 0;
   r.energiKm = r.km ? (r.bensin + r.charging) / r.km : 0;
-  r.rasio = r.g ? (r.bensin + r.parkir + r.tol + r.komisi + r.charging + r.sewaMobil + r.cs) / r.g * 100 : 0;
+  r.rasio = r.g ? (r.bensin + r.parkir + r.tol + r.komisi + r.iuran + r.charging + r.sewaMobil + r.cs) / r.g * 100 : 0;
   return r;
 }
 
