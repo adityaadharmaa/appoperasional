@@ -117,13 +117,47 @@ function item(t, del) {
   '<div class="text-right shrink-0"><p class="text-xs font-extrabold ' + tanda(t)[1] + '">' + tanda(t)[0] + nilaiTx(t) + '</p>' + (del ? '<div class="flex gap-2 justify-end mt-0.5"><button onclick="openModal(' + rid + ')" class="text-[10px] text-emerald-700 font-bold">✏️ Edit</button><button onclick="openModal(' + rid + ',1)" class="text-[10px] text-slate-500 font-bold">📋 Salin</button><button onclick="hapus(' + rid + ',this)" class="text-[10px] text-rose-500 font-bold">🗑️ Hapus</button></div>' : '<p class="text-[10px] text-slate-400">' + tgl(t.d) + '</p>') + '</div></div>';
 }
 
-// ===== RENDER UTAMA DASHBOARD =====
+// ===== RENDER UTAMA DASHBOARD (LAZY PER TAB AGAR RINGAN) =====
+let CUR_TAB = 'beranda';
+let TAB_DIRTY = { beranda:true, riwayat:true, tour:true, cicilan:true, analisis:true };
+
+function renderTabContent(n, rCache) {
+  if (!DB) return;
+  const sel = $('periode').value, ann = sel === 'ANNUAL';
+  const r = rCache || ringkas(sel);
+
+  if (n === 'riwayat') {
+    renderTx();
+  } else if (n === 'tour') {
+    $('tourTabBox').innerHTML = tourEstimatorCard(r) + tamuCard();
+    hitungRuteTour();
+  } else if (n === 'cicilan') {
+    $('cicilanTabBox').innerHTML = cicilanCard(sel) + simulatorCard() + tujuanCard(r);
+    simulasi();
+  } else if (n === 'analisis') {
+    const kp = komposisi(r), mg = mingguan(r);
+    $('analisis').innerHTML = tren12BulanCard() + platformCard(sel) + (ann ? '' : kalenderCard(sel, r) + kalenderKeluarCard(sel) + bandingCard(sel) + anggaranCard(r)) +
+      sec('⚡ Efisiensi operasional', 'Periode: ' + (ann ? 'satu tahun' : sel), grid([
+        ['Bersih / jam on-bid', rp(r.rateJam), 'Bersih ÷ jam on-bid', 'text-emerald-700'], ['Bensin / KM', rp(r.bensinKm), 'Bensin ÷ KM'],
+        ['Hasil bersih / KM', rp(r.hasilKm), 'Bersih ÷ KM'], ['Konsumsi BBM', r.liter > 0 ? r.kmL.toFixed(1) + ' KM/L' : '-', r.liter > 0 ? 'Isi jumlah liter agar akurat' : 'Tidak ada pembelian BBM'],
+        ['Rasio operasional', r.rasio.toFixed(1) + '%', 'Biaya ÷ pendapatan kotor'], ['Hari aktif', r.aktif + ' hari', 'Rata-rata ' + rp(r.aktif ? r.net / r.aktif : 0) + '/hari']].concat(r.charging > 0 ? [['Biaya charging / KM', rp(r.km ? r.charging / r.km : 0), 'Charging ÷ KM'], ['Konsumsi listrik', r.kwh > 0 && r.km ? (r.kwh / r.km * 100).toFixed(1) + ' kWh/100 KM' : '-', 'Isi kWh saat mencatat charging']] : []))) +
+      sec('🏆 Rekor periode ini', '', grid([
+        ['Hari paling gacor', r.gacor ? tgl(r.gacor.d) : '-', r.gacor ? rp(r.gacor.v) : ''], ['Hasil/jam terbaik', r.topJam ? tgl(r.topJam.d) : '-', r.topJam ? rp(r.topJam.v) + '/jam' : ''],
+        ['Jarak terjauh', r.topKm ? tgl(r.topKm.d) : '-', r.topKm ? kmFmt(r.topKm.v) : ''], ['Rata-rata jam/hari', jamFmt(r.aktif ? r.jam / r.aktif : 0), 'Per hari narik']])) +
+      sec('🧾 Ke mana uang pergi', 'Total pengeluaran ' + rp(kp.tot), kp.html) +
+      sec('📅 Rata-rata bersih per hari', 'Hari tersibuk: ' + mg.top, mg.svg) +
+      energiCard(sel) + jamCard();
+  }
+  TAB_DIRTY[n] = false;
+}
+
 function render() {
   if (!DB) return;
-  isiOpsiTabungan();
+  TAB_DIRTY = { beranda:true, riwayat:true, tour:true, cicilan:true, analisis:true };
+
   const nama = (DB.set && DB.set.nama) || 'Bli Gede';
   $('sapaUser').textContent = 'Halo, ' + nama + ' 👋';
-  if (USER && USER.email) $('userBadge').textContent = USER.email + ' · Pro V16.6';
+  if (USER && USER.email) $('userBadge').textContent = USER.email + ' · Pro V16.7';
 
   const sel = $('periode').value, ann = sel === 'ANNUAL', r = ringkas(sel);
   $('badge').textContent = ann ? 'Tahun ' + TAHUN : sel;
@@ -163,27 +197,16 @@ function render() {
     $('chart').innerHTML = chart(v, l, '#059669');
   }
 
-  const kp = komposisi(r), mg = mingguan(r);
-  $('analisis').innerHTML = tren12BulanCard() + platformCard(sel) + (ann ? '' : kalenderCard(sel, r) + kalenderKeluarCard(sel) + bandingCard(sel) + anggaranCard(r)) +
-    sec('⚡ Efisiensi operasional', 'Periode: ' + (ann ? 'satu tahun' : sel), grid([
-      ['Bersih / jam on-bid', rp(r.rateJam), 'Bersih ÷ jam on-bid', 'text-emerald-700'], ['Bensin / KM', rp(r.bensinKm), 'Bensin ÷ KM'],
-      ['Hasil bersih / KM', rp(r.hasilKm), 'Bersih ÷ KM'], ['Konsumsi BBM', r.liter > 0 ? r.kmL.toFixed(1) + ' KM/L' : '-', r.liter > 0 ? 'Isi jumlah liter agar akurat' : 'Tidak ada pembelian BBM'],
-      ['Rasio operasional', r.rasio.toFixed(1) + '%', 'Biaya ÷ pendapatan kotor'], ['Hari aktif', r.aktif + ' hari', 'Rata-rata ' + rp(r.aktif ? r.net / r.aktif : 0) + '/hari']].concat(r.charging > 0 ? [['Biaya charging / KM', rp(r.km ? r.charging / r.km : 0), 'Charging ÷ KM'], ['Konsumsi listrik', r.kwh > 0 && r.km ? (r.kwh / r.km * 100).toFixed(1) + ' kWh/100 KM' : '-', 'Isi kWh saat mencatat charging']] : []))) +
-    sec('🏆 Rekor periode ini', '', grid([
-      ['Hari paling gacor', r.gacor ? tgl(r.gacor.d) : '-', r.gacor ? rp(r.gacor.v) : ''], ['Hasil/jam terbaik', r.topJam ? tgl(r.topJam.d) : '-', r.topJam ? rp(r.topJam.v) + '/jam' : ''],
-      ['Jarak terjauh', r.topKm ? tgl(r.topKm.d) : '-', r.topKm ? kmFmt(r.topKm.v) : ''], ['Rata-rata jam/hari', jamFmt(r.aktif ? r.jam / r.aktif : 0), 'Per hari narik']])) +
-    sec('🧾 Ke mana uang pergi', 'Total pengeluaran ' + rp(kp.tot), kp.html) +
-    sec('📅 Rata-rata bersih per hari', 'Hari tersibuk: ' + mg.top, mg.svg) +
-    energiCard(sel) + jamCard();
-
+  const inPeriode = TX.filter(t => ann || bulanDari(t) === sel);
+  $('recent').innerHTML = inPeriode.slice(0, 5).map(t => item(t, false)).join('') || kosong;
   $('gamifikasiBox').innerHTML = gamifikasiCard(sel, r);
   $('wawasanBox').innerHTML = wawasanCard(sel, r, ann);
-  $('tourTabBox').innerHTML = tourEstimatorCard(r) + tamuCard();
-  hitungRuteTour();
-  $('cicilanTabBox').innerHTML = cicilanCard(sel) + simulatorCard() + tujuanCard(r);
-  simulasi();
   notif(r, ann);
-  renderTx();
+  TAB_DIRTY.beranda = false;
+
+  if (CUR_TAB !== 'beranda') {
+    renderTabContent(CUR_TAB, r);
+  }
 }
 
 function renderTx() {
@@ -191,7 +214,6 @@ function renderTx() {
   const sel = $('periode').value, q = $('cari').value.toLowerCase();
   $('pills').innerHTML = KATS.map(k => '<button onclick="kat=\'' + k + '\';limit=40;renderTx()" class="px-3 py-1 rounded-full whitespace-nowrap ' + (k === kat ? 'bg-emerald-600 text-white font-bold' : 'bg-slate-100 text-slate-600 font-semibold') + '">' + (k === 'ALL' ? 'Semua' : k) + '</button>').join('');
   const inPeriode = TX.filter(t => sel === 'ANNUAL' || bulanDari(t) === sel);
-  $('recent').innerHTML = inPeriode.slice(0, 5).map(t => item(t, false)).join('') || kosong;
   const arr = inPeriode.filter(t => (kat === 'ALL' || t.k === kat) && (!q || (t.j + ' ' + t.ket + ' ' + t.k).toLowerCase().indexOf(q) >= 0));
   $('cnt').textContent = arr.length + ' Data';
   if (!arr.length) { $('list').innerHTML = '<p class="text-center text-xs text-slate-400 py-8">Tidak ada transaksi untuk filter ini.</p>'; return; }
@@ -204,11 +226,13 @@ function renderTx() {
 }
 
 function tab(n) {
+  CUR_TAB = n;
   ['beranda','riwayat','tour','cicilan','analisis'].forEach(t => {
     $('tab-' + t).classList.toggle('hidden', t !== n);
     $('nav-' + t).className = 'flex flex-col items-center text-[10px] min-w-[46px] ' + (t === n ? 'text-emerald-700 font-bold' : 'text-slate-400 font-semibold');
     $('tnav-' + t).className = 'px-4 py-2 rounded-xl text-xs font-bold ' + (t === n ? 'bg-white text-emerald-800' : 'text-emerald-100 hover:bg-emerald-800');
   });
+  if (TAB_DIRTY[n]) renderTabContent(n);
   window.scrollTo(0, 0);
 }
 
@@ -467,10 +491,9 @@ function wawasanCard(sel, r, ann) {
 
 // ===== ESTIMATOR TOUR SESUAI GPS & NAMA TEMPAT JEMPUT =====
 let TOUR_BKM = 800;
-let TOUR_GPS = null; // { lat, lng, label }
+let TOUR_GPS = null;
 const GEO_CACHE = {};
 
-// Koordinat akurat 60+ area & destinasi Bali
 const KOORDINAT_BALI = {
   'jimbaran': {n:'Jimbaran', lat:-8.7907, lng:115.1615},
   'kedonganan': {n:'Kedonganan', lat:-8.7580, lng:115.1695},
@@ -542,7 +565,6 @@ const KOORDINAT_BALI = {
   'gilimanuk': {n:'Pelabuhan Gilimanuk', lat:-8.1636, lng:114.4383}
 };
 
-// Paket rute wisata (otomatis dihitung dari titik jemput / GPS Bli)
 const DESTINASI_BALI = [
   {nama:'Transfer Bandara Ngurah Rai', tp:'drop', stops:['bandara'], pk:15000},
   {nama:'Transfer Pelabuhan Sanur', tp:'drop', stops:['pelabuhan sanur'], pk:15000},
@@ -756,7 +778,6 @@ async function hitungRuteTour(keepTipe) {
 
   const lowDest = rawDest.toLowerCase();
 
-  // 1. Cek rute custom yang pernah disimpan Bli
   const custom = getCustomRuteTour().find(d => d.nama.toLowerCase() === lowDest);
   if (custom) {
     if (!keepTipe) $('tourTipe').value = custom.tp || 'full';
@@ -768,7 +789,6 @@ async function hitungRuteTour(keepTipe) {
     return;
   }
 
-  // 2. Tentukan koordinat titik jemput / start
   let startPt = null, startName = '';
   if (TOUR_GPS) {
     startPt = { n: TOUR_GPS.label, lat: TOUR_GPS.lat, lng: TOUR_GPS.lng };
@@ -781,7 +801,6 @@ async function hitungRuteTour(keepTipe) {
     startName = 'Jimbaran';
   }
 
-  // 3. Urai tujuan (paket bawaan atau ketikan bebas/multi-destinasi)
   const preset = DESTINASI_BALI.find(d => d.nama.toLowerCase() === lowDest);
   let stopNames = [], tp = $('tourTipe').value, pk = 15000;
 
@@ -801,7 +820,6 @@ async function hitungRuteTour(keepTipe) {
 
   const roundTrip = tp !== 'drop';
 
-  // Langkah A: Hitung instan lokal (0ms, bekerja offline)
   const localStops = stopNames.map(s => cariKoordinatLokal(s)).filter(Boolean);
   if (startPt && localStops.length > 0) {
     const pts = [startPt].concat(localStops);
@@ -822,7 +840,6 @@ async function hitungRuteTour(keepTipe) {
     hitungTour();
   }
 
-  // Langkah B: Penyempurnaan online via Nominatim + OSRM real road distance
   try {
     const resolvedStart = startPt || await cariKoordinatOnline(rawStart);
     const resolvedStops = [];
@@ -1143,18 +1160,52 @@ function tujuanCard(r) {
 
 function setor(n) { openModal(); $('kategori').value = 'Tabungan'; isiOpsiTabungan(); $('jenis').value = 'Setor ' + n; }
 
-// ===== SINKRONISASI DATA & TAHUN =====
-async function loadData() {
-  $('net').textContent = 'Menyinkronkan...';
+// ===== SINKRONISASI DATA, CACHE INSTAN & TAHUN =====
+const CACHE_KEY = 'dash_cache_v1';
+
+function terapkanData(res) {
+  DB = res;
+  TARGET_MANUAL = (res.set && res.set.target) || 0;
+  RR = null;
+  ALL = (res.tx || []).sort((a, b) => b.d.localeCompare(a.d) || String(b.row).localeCompare(String(a.row), undefined, {numeric:true}));
+  $('auth').classList.add('hidden');
+  pasangTahun();
+}
+
+function simpanCacheLokal(res) {
+  if (!USER || !USER.id || !res || !res.ok) return;
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify({ uid: USER.id, ts: Date.now(), db: res }));
+  } catch (e) {}
+}
+
+function muatCacheLokal(uid) {
+  try {
+    const raw = localStorage.getItem(CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.uid === uid && parsed.db && parsed.db.ok) return parsed.db;
+  } catch (e) {}
+  return null;
+}
+
+async function loadData(silent) {
+  if (!silent && !DB) $('net').textContent = 'Menyinkronkan...';
   try {
     const res = await Promise.race([API.load(), new Promise((_, no) => setTimeout(() => no(new Error('Koneksi lambat. Periksa internet Anda lalu tekan Refresh.')), 25000))]);
     if (!res || !res.ok) throw new Error(res ? res.error : 'Respons kosong');
-    DB = res; TARGET_MANUAL = (res.set && res.set.target) || 0; RR = null;
-    ALL = res.tx.sort((a, b) => b.d.localeCompare(a.d) || String(b.row).localeCompare(String(a.row), undefined, {numeric:true}));
-    $('auth').classList.add('hidden'); $('toast').classList.add('hidden');
+    terapkanData(res);
+    simpanCacheLokal(res);
+    $('toast').classList.add('hidden');
     if (res.warnSet) toast('Masuk berhasil! Jalankan SQL tabel user_settings agar Pengaturan bisa disimpan.', true, true);
-    pasangTahun();
-  } catch (e) { $('net').textContent = 'Gagal memuat'; setAuthMsg(e.message, false); toast(e.message, true, true); }
+  } catch (e) {
+    if (!DB) {
+      $('net').textContent = 'Gagal memuat';
+      $('auth').classList.remove('hidden');
+      setAuthMsg(e.message, false);
+    }
+    toast(e.message, true, true);
+  }
 }
 
 function pasangTahun() {
@@ -1207,7 +1258,7 @@ async function simpan(e) {
     if (!r.ok) throw new Error(r.error);
     toast(t ? 'Perubahan tersimpan ✅' : 'Tersimpan ✅'); closeModal();
     $('keterangan').value = ''; $('nominal').value = ''; $('tamu').value = ''; $('energiQty').value = '';
-    loadData();
+    loadData(true);
   } catch (er) { toast('Gagal menyimpan: ' + er.message, true); }
   b.disabled = false; b.textContent = 'Simpan transaksi';
 }
@@ -1215,7 +1266,7 @@ async function simpan(e) {
 async function hapus(row, btn) {
   if (String(armed) !== String(row)) { armed = row; btn.textContent = '⚠️ Tekan lagi'; setTimeout(() => { if (String(armed) === String(row)) { armed = null; btn.textContent = '🗑️ Hapus'; } }, 3000); return; }
   armed = null; btn.textContent = 'Menghapus...'; const t = ALL.find(x => String(x.row) === String(row));
-  try { const r = await API.del(row, t.j, t.n); if (!r.ok) throw new Error(r.error); toast('Terhapus'); loadData(); }
+  try { const r = await API.del(row, t.j, t.n); if (!r.ok) throw new Error(r.error); toast('Terhapus'); loadData(true); }
   catch (er) { toast('Gagal menghapus: ' + er.message, true); }
 }
 
@@ -1283,7 +1334,7 @@ async function simpanSet() {
     });
     if (!r.ok) throw new Error(r.error);
     toast(J.salah ? 'Tersimpan, ' + J.salah + ' baris jadwal diabaikan (format salah)' : 'Pengaturan tersimpan ✅', !!J.salah);
-    tutupSet(); loadData();
+    tutupSet(); loadData(true);
   } catch (er) { toast('Gagal: ' + er.message, true); }
   btn.disabled = false; btn.textContent = 'Simpan pengaturan';
 }
@@ -1358,10 +1409,22 @@ initDarkMode();
 if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js').catch(() => {}); }
 ;(async () => {
   const cfg = cekConfig();
-  if (!cfg.ok) { setAuthMsg(cfg.msg, false); toast(cfg.msg, true, true); return; }
+  if (!cfg.ok) { $('auth').classList.remove('hidden'); setAuthMsg(cfg.msg, false); toast(cfg.msg, true, true); return; }
   const client = initSupabase();
   if (client) {
     const {data:{session}} = await client.auth.getSession();
-    if (session) { USER = session.user; loadData(); }
+    if (session) {
+      USER = session.user;
+      const cached = muatCacheLokal(USER.id);
+      if (cached) {
+        terapkanData(cached);
+        loadData(true); // Sinkronkan data terbaru diam-diam di latar belakang
+      } else {
+        loadData(false);
+      }
+    } else {
+      try { localStorage.removeItem(CACHE_KEY); } catch (e) {}
+      $('auth').classList.remove('hidden');
+    }
   }
 })();
