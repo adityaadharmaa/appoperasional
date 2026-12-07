@@ -12,7 +12,7 @@ function chart(vals, labs, warna) {
   }).join('') + '</svg>';
 }
 
-const sec = (judul, sub, isi) => '<div class="card p-5"><h3 class="font-bold text-sm">' + judul + '</h3>' + (sub ? '<p class="text-[11px] text-slate-500 mt-0.5">' + sub + '</p>' : '') + '<div class="mt-3">' + isi + '</div></div>';
+const sec = (judul, sub, isi, cls) => '<div class="card p-5 ' + (cls || '') + '"><h3 class="font-bold text-sm">' + judul + '</h3>' + (sub ? '<p class="text-[11px] text-slate-500 mt-0.5">' + sub + '</p>' : '') + '<div class="mt-3">' + isi + '</div></div>';
 const grid = arr => '<div class="grid grid-cols-2 gap-2.5">' + arr.map(x => '<div class="bg-slate-50 rounded-xl p-3"><p class="lbl">' + x[0] + '</p><p class="text-sm font-extrabold mt-0.5 ' + (x[3] || '') + '">' + x[1] + '</p><p class="text-[10px] text-slate-400">' + (x[2] || '') + '</p></div>').join('') + '</div>';
 const kosong = '<p class="text-xs text-slate-400 py-2">Belum ada data untuk periode ini.</p>';
 
@@ -123,7 +123,7 @@ function render() {
   isiOpsiTabungan();
   const nama = (DB.set && DB.set.nama) || 'Bli Gede';
   $('sapaUser').textContent = 'Halo, ' + nama + ' 👋';
-  if (USER && USER.email) $('userBadge').textContent = USER.email + ' · Pro V16.2';
+  if (USER && USER.email) $('userBadge').textContent = USER.email + ' · Pro V16.3';
 
   const sel = $('periode').value, ann = sel === 'ANNUAL', r = ringkas(sel);
   $('badge').textContent = ann ? 'Tahun ' + TAHUN : sel;
@@ -164,7 +164,7 @@ function render() {
   }
 
   const kp = komposisi(r), mg = mingguan(r);
-  $('analisis').innerHTML = platformCard(sel) + (ann ? '' : kalenderCard(sel, r) + kalenderKeluarCard(sel) + bandingCard(sel) + anggaranCard(r)) +
+  $('analisis').innerHTML = tren12BulanCard() + platformCard(sel) + (ann ? '' : kalenderCard(sel, r) + kalenderKeluarCard(sel) + bandingCard(sel) + anggaranCard(r)) +
     sec('⚡ Efisiensi operasional', 'Periode: ' + (ann ? 'satu tahun' : sel), grid([
       ['Bersih / jam on-bid', rp(r.rateJam), 'Bersih ÷ jam on-bid', 'text-emerald-700'], ['Bensin / KM', rp(r.bensinKm), 'Bensin ÷ KM'],
       ['Hasil bersih / KM', rp(r.hasilKm), 'Bersih ÷ KM'], ['Konsumsi BBM', r.liter > 0 ? r.kmL.toFixed(1) + ' KM/L' : '-', r.liter > 0 ? 'Isi jumlah liter agar akurat' : 'Tidak ada pembelian BBM'],
@@ -527,6 +527,129 @@ function kalenderCard(sel, r) {
   }
   return sec('🗓️ Kalender hasil bersih', 'Makin hijau makin besar. Ketuk tanggal untuk rincian.',
     '<div class="grid grid-cols-7 gap-1 text-center text-[10px] text-slate-400 mb-1">' + ['Sen','Sel','Rab','Kam','Jum','Sab','Min'].map(x => '<div>' + x + '</div>').join('') + '</div><div class="grid grid-cols-7 gap-1">' + cells.join('') + '</div>' + det);
+}
+
+let TREN_MODE = 'io', TREN_BULAN = null;
+function setTrenMode(m) { TREN_MODE = m; render(); }
+function pilihTrenBulan(i) { TREN_BULAN = (TREN_BULAN === i) ? null : i; render(); }
+function bukaBulanDariTren(i) { $('periode').value = BULAN[i]; render(); tab('beranda'); }
+
+function tren12BulanCard() {
+  const data = BULAN.map((b, i) => {
+    const r = ringkas(b);
+    const masuk = r.net + r.sewa + r.lain;
+    const keluar = r.pribadi + r.tagihan + r.cs;
+    const perHari = r.aktif > 0 ? r.net / r.aktif : 0;
+    return { i:i, b:b, r:r, masuk:masuk, keluar:keluar, perHari:perHari, sisa:r.sisa };
+  });
+
+  const aktifList = data.filter(d => d.r.aktif > 0);
+  const avgHari = aktifList.length ? aktifList.reduce((s, d) => s + d.perHari, 0) / aktifList.length : 0;
+
+  const modes = [
+    ['io', 'Pemasukan vs Keluar'],
+    ['hari', 'Bersih / Hari Aktif'],
+    ['sisa', 'Sisa Ditabung']
+  ];
+  const tabsHtml = '<div class="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl text-[10px] font-bold mb-3">' +
+    modes.map(m => '<button type="button" onclick="setTrenMode(\'' + m[0] + '\')" class="py-1.5 px-1 rounded-lg transition-all ' + (TREN_MODE === m[0] ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-500') + '">' + m[1] + '</button>').join('') +
+  '</div>';
+
+  const W = 360, H = 96, T = 32, bw = W / 12;
+  let svgInner = '', legendHtml = '';
+
+  if (TREN_MODE === 'io') {
+    const mx = Math.max.apply(null, [1].concat(data.map(d => Math.max(d.masuk, d.keluar))));
+    svgInner = data.map((d, i) => {
+      const cx = i * bw + bw / 2;
+      const h1 = d.masuk > 0 ? Math.max(d.masuk / mx * H, 3) : 2;
+      const h2 = d.keluar > 0 ? Math.max(d.keluar / mx * H, 3) : 2;
+      const y1 = T + H - h1, y2 = T + H - h2;
+      const topVal = Math.max(d.masuk, d.keluar), topY = Math.min(y1, y2);
+      const selBg = TREN_BULAN === i ? '<rect x="' + (i * bw + 1) + '" y="2" width="' + (bw - 2) + '" height="' + (T + H + 14) + '" rx="6" fill="rgba(16,185,129,0.14)"/>' : '';
+      const lbl = topVal > 0 ? '<text transform="translate(' + (cx + 3) + ' ' + (topY - 3) + ') rotate(-90)" font-size="8.5" font-weight="700" fill="#065f46">' + singkat(topVal) + '</text>' : '';
+      return '<g onclick="pilihTrenBulan(' + i + ')" style="cursor:pointer">' + selBg +
+        '<rect x="' + (i * bw + 4) + '" y="' + y1 + '" width="10" height="' + h1 + '" rx="2" fill="' + (d.masuk > 0 ? '#10b981' : '#e2ebe6') + '"/>' +
+        '<rect x="' + (i * bw + 16) + '" y="' + y2 + '" width="10" height="' + h2 + '" rx="2" fill="' + (d.keluar > 0 ? '#f43f5e' : '#e2ebe6') + '"/>' +
+        lbl + '<text x="' + cx + '" y="' + (T + H + 12) + '" font-size="9" font-weight="' + (TREN_BULAN === i ? '800' : '600') + '" text-anchor="middle" fill="#6b7c75">' + d.b.slice(0, 3) + '</text></g>';
+    }).join('');
+    legendHtml = '<div class="flex flex-wrap gap-3 text-[10px] text-slate-500 mt-1"><span><span class="inline-block w-2 h-2 rounded-sm bg-emerald-500 mr-1"></span>Pemasukan bersih (narik + les + lain)</span><span><span class="inline-block w-2 h-2 rounded-sm bg-rose-500 mr-1"></span>Pengeluaran (pribadi + cicilan + servis)</span></div>';
+  } else if (TREN_MODE === 'hari') {
+    const mx = Math.max.apply(null, [1].concat(data.map(d => d.perHari)));
+    const avgY = avgHari > 0 ? (T + H - (avgHari / mx * H)) : -1;
+    const avgLine = avgY > 0 ? '<line x1="2" y1="' + avgY + '" x2="' + (W - 2) + '" y2="' + avgY + '" stroke="#0ea5e9" stroke-width="1" stroke-dasharray="3,3"/>' : '';
+    svgInner = avgLine + data.map((d, i) => {
+      const cx = i * bw + bw / 2;
+      const h = d.perHari > 0 ? Math.max(d.perHari / mx * H, 3) : 2;
+      const y = T + H - h;
+      const col = d.perHari <= 0 ? '#e2ebe6' : (d.perHari >= avgHari ? '#059669' : '#f59e0b');
+      const selBg = TREN_BULAN === i ? '<rect x="' + (i * bw + 1) + '" y="2" width="' + (bw - 2) + '" height="' + (T + H + 14) + '" rx="6" fill="rgba(16,185,129,0.14)"/>' : '';
+      const lbl = d.perHari > 0 ? '<text transform="translate(' + (cx + 3) + ' ' + (y - 3) + ') rotate(-90)" font-size="8.5" font-weight="700" fill="#065f46">' + singkat(d.perHari) + '</text>' : '';
+      return '<g onclick="pilihTrenBulan(' + i + ')" style="cursor:pointer">' + selBg +
+        '<rect x="' + (i * bw + 4) + '" y="' + y + '" width="' + (bw - 8) + '" height="' + h + '" rx="3" fill="' + col + '"/>' +
+        lbl + '<text x="' + cx + '" y="' + (T + H + 12) + '" font-size="9" font-weight="' + (TREN_BULAN === i ? '800' : '600') + '" text-anchor="middle" fill="#6b7c75">' + d.b.slice(0, 3) + '</text></g>';
+    }).join('');
+    legendHtml = '<div class="flex flex-wrap gap-3 text-[10px] text-slate-500 mt-1"><span><span class="inline-block w-2 h-2 rounded-sm bg-emerald-600 mr-1"></span>High Season (≥ rata-rata ' + rp(avgHari) + '/hr)</span><span><span class="inline-block w-2 h-2 rounded-sm bg-amber-500 mr-1"></span>Di bawah rata-rata</span></div>';
+  } else {
+    const mxPos = Math.max.apply(null, [1].concat(data.map(d => Math.max(0, d.sisa))));
+    const mxNeg = Math.max.apply(null, [1].concat(data.map(d => Math.max(0, -d.sisa))));
+    const topH = H * 0.65, botH = H * 0.35, zeroY = T + topH;
+    svgInner = '<line x1="2" y1="' + zeroY + '" x2="' + (W - 2) + '" y2="' + zeroY + '" stroke="#cbd5e1" stroke-width="1"/>' +
+      data.map((d, i) => {
+        const cx = i * bw + bw / 2, pos = d.sisa >= 0;
+        const h = d.sisa === 0 ? 2 : Math.max((Math.abs(d.sisa) / (pos ? mxPos : mxNeg)) * (pos ? topH : botH), 3);
+        const y = pos ? zeroY - h : zeroY;
+        const col = d.sisa === 0 ? '#e2ebe6' : (pos ? '#0ea5e9' : '#f43f5e');
+        const selBg = TREN_BULAN === i ? '<rect x="' + (i * bw + 1) + '" y="2" width="' + (bw - 2) + '" height="' + (T + H + 14) + '" rx="6" fill="rgba(14,165,233,0.12)"/>' : '';
+        const lblY = pos ? y - 3 : Math.min(zeroY + h + 2, T + H - 2);
+        const lbl = d.sisa !== 0 ? '<text transform="translate(' + (cx + 3) + ' ' + lblY + ') rotate(-90)" font-size="8.5" font-weight="700" fill="' + (pos ? '#0369a1' : '#be123c') + '">' + singkat(d.sisa) + '</text>' : '';
+        return '<g onclick="pilihTrenBulan(' + i + ')" style="cursor:pointer">' + selBg +
+          '<rect x="' + (i * bw + 4) + '" y="' + y + '" width="' + (bw - 8) + '" height="' + h + '" rx="3" fill="' + col + '"/>' +
+          lbl + '<text x="' + cx + '" y="' + (T + H + 12) + '" font-size="9" font-weight="' + (TREN_BULAN === i ? '800' : '600') + '" text-anchor="middle" fill="#6b7c75">' + d.b.slice(0, 3) + '</text></g>';
+      }).join('');
+    legendHtml = '<div class="flex flex-wrap gap-3 text-[10px] text-slate-500 mt-1"><span><span class="inline-block w-2 h-2 rounded-sm bg-sky-500 mr-1"></span>Surplus ditabung (+)</span><span><span class="inline-block w-2 h-2 rounded-sm bg-rose-500 mr-1"></span>Defisit / minus (-)</span></div>';
+  }
+
+  let seasonHtml = '';
+  if (aktifList.length >= 2) {
+    const urut = aktifList.slice().sort((a, b) => b.perHari - a.perHari);
+    const top2 = urut.slice(0, 2).map(x => '<b>' + x.b + '</b> (' + singkat(x.perHari) + '/hr)').join(' & ');
+    const low2 = urut.slice(-2).reverse().map(x => '<b>' + x.b + '</b> (' + singkat(x.perHari) + '/hr)').join(' & ');
+    seasonHtml = '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3">' +
+      '<div class="bg-emerald-50 rounded-xl p-2.5 text-[11px] text-emerald-900">🔥 <b>Puncak High Season:</b> ' + top2 + '</div>' +
+      '<div class="bg-amber-50 rounded-xl p-2.5 text-[11px] text-amber-900">🌧️ <b>Bulan Sepi (Low Season):</b> ' + low2 + '</div>' +
+    '</div>';
+  } else {
+    seasonHtml = '<p class="text-[11px] text-slate-400 mt-2.5">💡 Pola <b>High Season vs Low Season</b> akan otomatis terpetakan setelah minimal 2 bulan memiliki catatan narik di tahun ' + TAHUN + '.</p>';
+  }
+
+  let detHtml = '';
+  if (TREN_BULAN !== null && data[TREN_BULAN]) {
+    const d = data[TREN_BULAN], diffAvg = (avgHari > 0 && d.perHari > 0) ? Math.round((d.perHari - avgHari) / avgHari * 100) : 0;
+    const tagMusim = d.r.aktif === 0 ? ['Tidak ada data', 'bg-slate-100 text-slate-500'] :
+      diffAvg >= 10 ? ['🔥 High Season (+' + diffAvg + '%)', 'bg-emerald-100 text-emerald-800'] :
+      diffAvg <= -10 ? ['🌧️ Low Season (' + diffAvg + '%)', 'bg-amber-100 text-amber-800'] :
+      ['🌤️ Musim Normal', 'bg-sky-100 text-sky-800'];
+    detHtml = '<div class="bg-slate-50 rounded-xl p-3 mt-3 space-y-1.5 text-xs border border-slate-100">' +
+      '<div class="flex justify-between items-center gap-2"><b>📅 ' + d.b + ' ' + TAHUN + '</b><span class="text-[10px] font-bold px-2 py-0.5 rounded-full ' + tagMusim[1] + '">' + tagMusim[0] + '</span></div>' +
+      '<div class="grid grid-cols-2 gap-x-4 gap-y-1 pt-1 text-[11px]">' +
+        '<div class="flex justify-between"><span class="text-slate-500">Narik bersih:</span><b>' + rp(d.r.net) + '</b></div>' +
+        '<div class="flex justify-between"><span class="text-slate-500">Per hari aktif:</span><b>' + (d.r.aktif ? rp(d.perHari) + ' (' + d.r.aktif + ' hr)' : '-') + '</b></div>' +
+        '<div class="flex justify-between"><span class="text-slate-500">Total masuk:</span><b class="text-emerald-700">' + rp(d.masuk) + '</b></div>' +
+        '<div class="flex justify-between"><span class="text-slate-500">Total keluar:</span><b class="text-rose-600">' + rp(d.keluar) + '</b></div>' +
+      '</div>' +
+      '<div class="flex justify-between items-center pt-1.5 border-t border-slate-200/70">' +
+        '<span>Sisa ditabung: <b class="' + (d.sisa < 0 ? 'text-rose-600' : 'text-emerald-700') + '">' + rp(d.sisa) + '</b></span>' +
+        '<button type="button" onclick="bukaBulanDariTren(' + d.i + ')" class="text-[11px] font-bold text-emerald-700 underline">Buka rincian →</button>' +
+      '</div></div>';
+  }
+
+  return sec(
+    '📈 Tren 12 bulan · ' + TAHUN,
+    'Pemetaan High Season vs Low Season. Ketuk nama bulan pada grafik untuk rincian.',
+    tabsHtml + '<svg viewBox="0 0 ' + W + ' ' + (T + H + 16) + '" class="w-full">' + svgInner + '</svg>' + legendHtml + seasonHtml + detHtml,
+    'lg:col-span-2'
+  );
 }
 
 function tujuanCard(r) {
