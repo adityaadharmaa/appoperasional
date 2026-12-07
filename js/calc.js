@@ -23,6 +23,9 @@ const gabungKet = (k, t, e, q, j) => (
 ).trim();
 
 function daftarTamu() {
+  if (DB && DB.rpcStats && Array.isArray(DB.rpcStats.tamu_stats)) {
+    return DB.rpcStats.tamu_stats.map(x => x.n).filter(Boolean);
+  }
   const s = new Set();
   ALL.forEach(t => { const n = tamuDari(t); if (n) s.add(n); });
   return Array.from(s);
@@ -36,6 +39,9 @@ const tanda = t => ({masuk:['+','text-emerald-700'], keluar:['-','text-rose-600'
 const lunas = x => !!x.p && (!x.t || ALL.some(t => String(t.row) === String(x.t)));
 
 function dana(nama) {
+  if (DB && DB.rpcStats && DB.rpcStats.goals_balance) {
+    return Number(DB.rpcStats.goals_balance[nama] || 0);
+  }
   return ALL.filter(t => t.j.indexOf(nama) >= 0).reduce((s, t) => s + (t.j.indexOf('Setor') === 0 ? t.n : t.j.indexOf('Tarik') === 0 ? -t.n : 0), 0);
 }
 
@@ -128,6 +134,9 @@ function bandingData(sel) {
 // ===== RATA-RATA 90 HARI & TARGET REALISTIS =====
 function rataRata() {
   if (RR) return RR;
+  if (DB && DB.rpcStats && DB.rpcStats.rata_rata_90d) {
+    return RR = DB.rpcStats.rata_rata_90d;
+  }
   return RR = rataRataHitung();
 }
 
