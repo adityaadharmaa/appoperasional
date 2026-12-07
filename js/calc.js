@@ -1,8 +1,8 @@
-// ===== PARSER TAG KETERANGAN (#Tamu, @Energi, ~Qty) =====
-const ketBersih = t => (t.ket || '').replace(/\s*[#@][^\s#@~]+/g, '').replace(/\s*~[\d.,]+\s*(?:L|kWh)\b/gi, '').replace(/\s+/g, ' ').trim();
+// ===== PARSER TAG KETERANGAN (#Tamu, @Energi, ~Qty, $Metode) =====
+const ketBersih = t => (t.ket || '').replace(/\s*[#@$][^\s#@~$]+/g, '').replace(/\s*~[\d.,]+\s*(?:L|kWh)\b/gi, '').replace(/\s+/g, ' ').trim();
 
 function energiDari(t) {
-  const k = t.ket || '', m = k.match(/@([^\s#@~]+)/), q = k.match(/~([\d.,]+)\s*(L|kWh)\b/i);
+  const k = t.ket || '', m = k.match(/@([^\s#@~$]+)/), q = k.match(/~([\d.,]+)\s*(L|kWh)\b/i);
   return {
     tipe: m ? m[1].replace(/_/g, ' ') : '',
     qty: q ? parseFloat(q[1].replace(',', '.')) : 0,
@@ -11,15 +11,31 @@ function energiDari(t) {
 }
 
 const tamuDari = t => {
-  const m = (t.ket || '').match(/#([^\s#]+)/);
+  const m = (t.ket || '').match(/#([^\s#@$]+)/);
   return m ? m[1].replace(/_/g, ' ') : '';
 };
 
-const gabungKet = (k, t, e, q, j) => (
+function metodeDefault(k, j, ket) {
+  if (j === 'Tarik Tunai ATM') return 'Tunai';
+  if (j === 'Setor Tunai ke Bank') return 'Bank';
+  const tunaiJenis = ['Parkir','Makan / Minum','Cuci Mobil','Kebutuhan Anak','Pengeluaran Lainnya','Pendapatan Tamu Offline','Bensin'];
+  if (tunaiJenis.indexOf(j) >= 0) return 'Tunai';
+  return 'Bank';
+}
+
+function metodeDari(t) {
+  const k = (t && t.ket) || '';
+  const m = k.match(/\$(Tunai|Bank)\b/i);
+  if (m) return m[1][0].toUpperCase() + m[1].slice(1).toLowerCase();
+  return metodeDefault(t.k, t.j, k);
+}
+
+const gabungKet = (k, t, e, q, j, met) => (
   k.trim() +
   (t && t.trim() ? ' #' + t.trim().replace(/\s+/g, '_') : '') +
   (e ? ' @' + e.replace(/\s+/g, '_') : '') +
-  (+q > 0 ? ' ~' + (+q) + (j === 'Bensin' ? 'L' : 'kWh') : '')
+  (+q > 0 ? ' ~' + (+q) + (j === 'Bensin' ? 'L' : 'kWh') : '') +
+  ((met === 'Tunai' || met === 'Bank') ? ' $' + met : '')
 ).trim();
 
 function daftarTamu() {
@@ -34,7 +50,7 @@ function daftarTamu() {
 // ===== KLASIFIKASI & HELPER TRANSAKSI =====
 const spend = (r, j) => (r.pj[j] || 0) + ({'Bensin':r.bensin, 'Parkir':r.parkir, 'Tol / Bandara':r.tol, 'Komisi':r.komisi, 'Iuran / Fee Vendor':r.iuran, 'Charging / Listrik':r.charging}[j] || 0);
 const nilaiTx = t => t.j === 'Jarak (KM)' ? kmFmt(t.n) : t.j === 'Jam On-Bid' ? jamFmt(t.n) : rp(t.n);
-const jenisTx = t => (t.j === 'Jarak (KM)' || t.j === 'Jam On-Bid') ? 'metrik' : t.k === 'Tabungan' ? 'tabungan' : (t.j === 'Pendapatan Kotor' || /sewa les/i.test(t.j) || /^Pendapatan (Tamu|Lain)/.test(t.j)) ? 'masuk' : 'keluar';
+const jenisTx = t => (t.j === 'Jarak (KM)' || t.j === 'Jam On-Bid') ? 'metrik' : (t.k === 'Tabungan' || t.j === 'Tarik Tunai ATM' || t.j === 'Setor Tunai ke Bank') ? 'tabungan' : (t.j === 'Pendapatan Kotor' || /sewa les/i.test(t.j) || /^Pendapatan (Tamu|Lain)/.test(t.j)) ? 'masuk' : 'keluar';
 const tanda = t => ({masuk:['+','text-emerald-700'], keluar:['-','text-rose-600'], tabungan:['','text-sky-600'], metrik:['','text-slate-700']})[jenisTx(t)];
 const lunas = x => !!x.p && (!x.t || ALL.some(t => String(t.row) === String(x.t)));
 
@@ -49,11 +65,49 @@ function jumlahTrip(d) {
   return ALL.filter(t => t.d === d && t.j === 'Pendapatan Kotor' && (t.k === 'GrabCar' || t.k === 'GoCar') && !/tip/i.test(t.ket)).length;
 }
 
+// ===== PERHITUNGAN SALDO TUNAI VS BANK / E-WALLET =====
+function hitungDompet(list) {
+  let tunai = 0, bank = 0, tunaiMasuk = 0, tunaiKeluar = 0, bankMasuk = 0, bankKeluar = 0;
+  list.forEach(t => {
+    const j = t.j || '', n = Number(t.n) || 0;
+    if (j === 'Jarak (KM)' || j === 'Jam On-Bid' || n === 0) return;
+
+    if (j === 'Tarik Tunai ATM') {
+      bank -= n;
+      tunai += n;
+      return;
+    }
+    if (j === 'Setor Tunai ke Bank') {
+      tunai -= n;
+      bank += n;
+      return;
+    }
+
+    const met = metodeDari(t);
+    let dir = 0;
+    if (j.indexOf('Setor ') === 0) dir = -1;
+    else if (j.indexOf('Tarik ') === 0) dir = 1;
+    else if (jenisTx(t) === 'masuk') dir = 1;
+    else if (jenisTx(t) === 'keluar') dir = -1;
+
+    if (dir === 0) return;
+    if (met === 'Tunai') {
+      tunai += dir * n;
+      if (dir > 0) tunaiMasuk += n; else tunaiKeluar += n;
+    } else {
+      bank += dir * n;
+      if (dir > 0) bankMasuk += n; else bankKeluar += n;
+    }
+  });
+  return { tunai, bank, tunaiMasuk, tunaiKeluar, bankMasuk, bankKeluar };
+}
+
 // ===== PERHITUNGAN UTAMA OPERASIONAL & KEUANGAN =====
 function hitung(list) {
   const a = {charging:0, sewaMobil:0, kwh:0, liter:0, komisi:0, iuran:0, lain:0, g:0, bensin:0, parkir:0, tol:0, cs:0, km:0, jam:0, pribadi:0, tagihan:0, hari:{}, pj:{}};
   list.forEach(t => {
     const j = t.j || '';
+    if (j === 'Tarik Tunai ATM' || j === 'Setor Tunai ke Bank') return;
     if (/^Pendapatan (Tamu|Lain)/.test(j)) { a.lain += t.n; return; }
     if (t.k === 'GrabCar' || t.k === 'GoCar') {
       const h = a.hari[t.d] || (a.hari[t.d] = {g:0, o:0, jam:0, km:0});
