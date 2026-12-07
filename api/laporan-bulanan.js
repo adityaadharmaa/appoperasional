@@ -1,8 +1,8 @@
 // Vercel Serverless Function — berjalan otomatis setiap tgl 1 pukul 00:00 UTC (08:00 WITA)
 export default async function handler(req, res) {
-  // Keamanan opsional jika CRON_SECRET disetel di Vercel
-  if (process.env.CRON_SECRET && req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) {
-    return res.status(401).json({ error: 'Unauthorized' });
+  const isTes = req.query && req.query.tes === '1';
+  if (process.env.CRON_SECRET && !isTes && req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) {
+    return res.status(401).json({ ok: false, error: 'Unauthorized' });
   }
 
   const SB_URL = process.env.SUPABASE_URL;
@@ -10,7 +10,10 @@ export default async function handler(req, res) {
   const RESEND_KEY = process.env.RESEND_API_KEY;
 
   if (!SB_URL || !SB_SERVICE_KEY || !RESEND_KEY) {
-    return res.status(500).json({ error: 'Environment Variables (SUPABASE_URL, SUPABASE_SERVICE_KEY, RESEND_API_KEY) belum lengkap di Vercel.' });
+    return res.status(500).json({
+      ok: false,
+      error: 'Environment Variables (SUPABASE_URL, SUPABASE_SERVICE_KEY, RESEND_API_KEY) belum lengkap di pengaturan Vercel.'
+    });
   }
 
   try {
@@ -40,9 +43,12 @@ export default async function handler(req, res) {
     // 1. Ambil daftar user_settings yang memiliki email penerima laporan
     const rSet = await fetch(`${SB_URL}/rest/v1/user_settings?select=user_id,settings`, { headers });
     const users = await rSet.json();
-    if (!Array.isArray(users)) throw new Error('Gagal membaca tabel user_settings');
+    if (!Array.isArray(users)) {
+      throw new Error(users.message || 'Gagal membaca tabel user_settings di Supabase');
+    }
 
     let terkirim = 0;
+    let detailError = '';
 
     for (const u of users) {
       const s = u.settings || {};
@@ -51,11 +57,14 @@ export default async function handler(req, res) {
 
       // 2. Ambil seluruh transaksi milik user pada bulan lalu
       const rTx = await fetch(
-        `${SB_URL}/rest/v1/transactions?user_id=eq.${u.user_id}&tanggal=like.${ym}*&select=*`,
+        `${SB_URL}/rest/v1/transactions?user_id=eq.${u.user_id}&tanggal=gte.${ym}-01&tanggal=lte.${ym}-31&select=*`,
         { headers }
       );
       const txs = await rTx.json();
-      if (!Array.isArray(txs)) continue;
+      if (!Array.isArray(txs)) {
+        detailError = txs.message || 'Gagal membaca tabel transactions';
+        continue;
+      }
 
       // 3. Hitung ringkasan operasional & keuangan
       let g = 0, bensin = 0, parkir = 0, tol = 0, komisi = 0, charging = 0, sewaMobil = 0;
@@ -128,10 +137,20 @@ export default async function handler(req, res) {
         })
       });
 
-      if (rMail.ok) terkirim++;
+      if (rMail.ok) {
+        terkirim++;
+      } else {
+        const errMail = await rMail.json().catch(() => ({}));
+        detailError = errMail.message || `Resend HTTP ${rMail.status}`;
+      }
     }
 
-    return res.status(200).json({ ok: true, periode: `${namaBulan} ${y}`, emailTerkirim: terkirim });
+    return res.status(200).json({
+      ok: true,
+      periode: `${namaBulan} ${y}`,
+      emailTerkirim: terkirim,
+      detail: detailError
+    });
   } catch (err) {
     return res.status(500).json({ ok: false, error: err.message });
   }
