@@ -1,6 +1,8 @@
 // Vercel Serverless Function — berjalan otomatis setiap tgl 1 pukul 00:00 UTC (08:00 WITA)
 export default async function handler(req, res) {
   const isTes = req.query && req.query.tes === '1';
+  const targetUid = (req.query && req.query.uid) ? String(req.query.uid).trim() : '';
+
   if (process.env.CRON_SECRET && !isTes && req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) {
     return res.status(401).json({ ok: false, error: 'Unauthorized' });
   }
@@ -41,8 +43,12 @@ export default async function handler(req, res) {
       'Content-Type': 'application/json'
     };
 
-    // 1. Ambil daftar user_settings yang memiliki email penerima laporan
-    const rSet = await fetch(`${SB_URL}/rest/v1/user_settings?select=user_id,settings`, { headers });
+    // 1. Ambil daftar user_settings (jika mode tes dengan uid, filter khusus akun tersebut)
+    const urlSet = targetUid
+      ? `${SB_URL}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(targetUid)}&select=user_id,settings`
+      : `${SB_URL}/rest/v1/user_settings?select=user_id,settings`;
+
+    const rSet = await fetch(urlSet, { headers });
     const users = await rSet.json();
     if (!Array.isArray(users)) {
       throw new Error(users.message || 'Gagal membaca tabel user_settings di Supabase');
@@ -56,7 +62,7 @@ export default async function handler(req, res) {
       const emailTujuan = (s.email || '').trim();
       if (!emailTujuan || !emailTujuan.includes('@')) continue;
 
-      // 2. Ambil seluruh transaksi milik user pada bulan lalu (tanggal awal s/d hari terakhir bulan tsb)
+      // 2. Ambil seluruh transaksi milik user pada bulan lalu
       const rTx = await fetch(
         `${SB_URL}/rest/v1/transactions?user_id=eq.${u.user_id}&tanggal=gte.${ym}-01&tanggal=lte.${ym}-${lastDay}&select=*`,
         { headers }
@@ -142,7 +148,12 @@ export default async function handler(req, res) {
         terkirim++;
       } else {
         const errMail = await rMail.json().catch(() => ({}));
-        detailError = errMail.message || `Resend HTTP ${rMail.status}`;
+        const rawMsg = errMail.message || `Resend HTTP ${rMail.status}`;
+        if (/only send testing emails to your own email address/i.test(rawMsg)) {
+          detailError = 'Paket gratis Resend (onboarding@resend.dev) hanya mengizinkan kirim ke email pemilik akun Resend (gedeagusadityadharma@gmail.com). Untuk mengirim ke email lain, verifikasi domain sendiri di resend.com.';
+        } else {
+          detailError = rawMsg;
+        }
       }
     }
 
