@@ -32,6 +32,7 @@ export default async function handler(req, res) {
     const BULAN = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
     const namaBulan = BULAN[m - 1];
     const ym = `${y}-${String(m).padStart(2, '0')}`;
+    const lastDay = String(new Date(y, m, 0).getDate()).padStart(2, '0');
     const rp = n => (n < 0 ? '-' : '') + 'Rp' + Math.round(Math.abs(n)).toLocaleString('id-ID');
 
     const headers = {
@@ -55,9 +56,9 @@ export default async function handler(req, res) {
       const emailTujuan = (s.email || '').trim();
       if (!emailTujuan || !emailTujuan.includes('@')) continue;
 
-      // 2. Ambil seluruh transaksi milik user pada bulan lalu
+      // 2. Ambil seluruh transaksi milik user pada bulan lalu (tanggal awal s/d hari terakhir bulan tsb)
       const rTx = await fetch(
-        `${SB_URL}/rest/v1/transactions?user_id=eq.${u.user_id}&tanggal=gte.${ym}-01&tanggal=lte.${ym}-31&select=*`,
+        `${SB_URL}/rest/v1/transactions?user_id=eq.${u.user_id}&tanggal=gte.${ym}-01&tanggal=lte.${ym}-${lastDay}&select=*`,
         { headers }
       );
       const txs = await rTx.json();
