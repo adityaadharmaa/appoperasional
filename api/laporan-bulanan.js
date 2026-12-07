@@ -75,7 +75,7 @@ export default async function handler(req, res) {
       }
 
       // 3. Hitung ringkasan operasional & keuangan
-      let g = 0, bensin = 0, parkir = 0, tol = 0, komisi = 0, charging = 0, sewaMobil = 0;
+      let g = 0, bensin = 0, parkir = 0, tol = 0, komisi = 0, iuran = 0, charging = 0, sewaMobil = 0;
       let cs = 0, km = 0, jam = 0, pribadi = 0, tagihan = 0, sewaLes = 0, lain = 0;
       const hariAktif = new Set();
 
@@ -90,6 +90,7 @@ export default async function handler(req, res) {
           else if (j === 'Parkir') parkir += n;
           else if (j === 'Tol / Bandara') tol += n;
           else if (j === 'Komisi') komisi += n;
+          else if (j === 'Iuran / Fee Vendor') iuran += n;
           else if (j === 'Charging / Listrik') charging += n;
           else if (j === 'Sewa Mobil') sewaMobil += n;
           else if (j === 'Cuci Mobil' || j === 'Servis / Perawatan') cs += n;
@@ -101,7 +102,7 @@ export default async function handler(req, res) {
         }
       }
 
-      const biayaNarik = bensin + parkir + tol + komisi + charging + sewaMobil;
+      const biayaNarik = bensin + parkir + tol + komisi + iuran + charging + sewaMobil;
       const net = g - biayaNarik;
       const sisa = net + sewaLes + lain - cs - pribadi - tagihan;
       const nama = s.nama || 'Bli';
@@ -117,7 +118,7 @@ export default async function handler(req, res) {
             <p style="margin:0 0 12px;font-size:13px;color:#334155">Halo <b>${nama}</b>, berikut rekap pembukuan operasional Anda selama <b>${namaBulan} ${y}</b>:</p>
             <table style="width:100%;border-collapse:collapse;font-size:13px">
               <tr><td style="padding:7px 0;color:#64748b">Pendapatan Kotor</td><td style="text-align:right;font-weight:bold">${rp(g)}</td></tr>
-              <tr><td style="padding:7px 0;color:#64748b">Biaya Narik (BBM/Listrik/Tol/Sewa)</td><td style="text-align:right;color:#e11d48">-${rp(biayaNarik)}</td></tr>
+              <tr><td style="padding:7px 0;color:#64748b">Biaya Narik (BBM/Listrik/Tol/Iuran)</td><td style="text-align:right;color:#e11d48">-${rp(biayaNarik)}</td></tr>
               <tr style="background:#ecfdf5"><td style="padding:9px 6px;font-weight:bold;color:#065f46">Hasil Narik Bersih</td><td style="padding:9px 6px;text-align:right;font-weight:bold;color:#065f46;font-size:15px">${rp(net)}</td></tr>
               <tr><td style="padding:7px 0;color:#64748b">Hari Aktif / Jam / Jarak</td><td style="text-align:right">${hariAktif.size} hr · ${Math.round(jam * 10) / 10} jam · ${Math.round(km)} KM</td></tr>
               <tr><td style="padding:7px 0;color:#64748b">Pendapatan Lain & Sewa Les</td><td style="text-align:right;color:#059669">+${rp(sewaLes + lain)}</td></tr>
