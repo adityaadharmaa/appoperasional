@@ -176,6 +176,14 @@ function baris_(f) {
 }
 
 const API = {
+  async loadStats(tahun) {
+    if (!sb) return null;
+    try {
+      const {data, error} = await sb.rpc('get_dashboard_stats', { p_tahun: tahun });
+      if (!error && data && data.ok) return data;
+    } catch (e) {}
+    return null;
+  },
   async load() {
     const client = initSupabase();
     if (!client) throw new Error('Konfigurasi config.js belum diisi.');
@@ -184,6 +192,11 @@ const API = {
       if (!session) throw new Error('Sesi berakhir, silakan masuk kembali.');
       USER = session.user;
     }
+    const [rpcStats, setRes] = await Promise.all([
+      this.loadStats(TAHUN),
+      client.from('user_settings').select('settings,timer').eq('user_id', USER.id).maybeSingle()
+    ]);
+
     let semua = [], off = 0;
     for (;;) {
       const {data, error} = await client.from('transactions').select('*').order('tanggal', {ascending:false}).order('id', {ascending:false}).range(off, off + 999);
@@ -197,14 +210,11 @@ const API = {
       const c = r.created_at ? new Date(r.created_at) : null;
       return {row:r.id, d:dStr, k:r.kategori || 'Pribadi', j:r.jenis || 'Pengeluaran Lainnya', ket:r.keterangan || '', n:Number(r.nominal) || 0, h:c && iso(c) === dStr ? c.getHours() : -1};
     });
-    let st = null, warnSet = false;
-    try {
-      const res = await client.from('user_settings').select('settings,timer').eq('user_id', USER.id).maybeSingle();
-      if (res.error) warnSet = true;
-      else st = res.data;
-    } catch (e) { warnSet = true; }
+
+    const warnSet = !!setRes.error;
+    const st = setRes.data || null;
     const set = Object.assign({}, SET_DEFAULT, (st && st.settings) || {});
-    return {ok:true, tx:tx, sewa:{}, set:set, timer:st ? Number(st.timer || 0) : 0, warnSet:warnSet};
+    return {ok:true, tx:tx, sewa:{}, set:set, timer:st ? Number(st.timer || 0) : 0, warnSet:warnSet, rpcStats:rpcStats};
   },
   async add(f) {
     const {error} = await sb.from('transactions').insert([baris_(f)]);
