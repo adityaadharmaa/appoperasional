@@ -9,12 +9,13 @@ export default async function handler(req, res) {
 
   const SB_URL = process.env.SUPABASE_URL;
   const SB_SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY;
-  const RESEND_KEY = process.env.RESEND_API_KEY;
+  const GAS_MAIL_URL = (process.env.GAS_MAIL_URL || '').trim();
+  const GAS_MAIL_TOKEN = (process.env.GAS_MAIL_TOKEN || 'OPERASIONAL_MAIL_2026').trim();
 
-  if (!SB_URL || !SB_SERVICE_KEY || !RESEND_KEY) {
+  if (!SB_URL || !SB_SERVICE_KEY || !GAS_MAIL_URL) {
     return res.status(500).json({
       ok: false,
-      error: 'Environment Variables (SUPABASE_URL, SUPABASE_SERVICE_KEY, RESEND_API_KEY) belum lengkap di pengaturan Vercel.'
+      error: 'Environment Variables (SUPABASE_URL, SUPABASE_SERVICE_KEY, GAS_MAIL_URL) belum lengkap di pengaturan Vercel.'
     });
   }
 
@@ -43,7 +44,7 @@ export default async function handler(req, res) {
       'Content-Type': 'application/json'
     };
 
-    // 1. Ambil daftar user_settings (jika mode tes dengan uid, filter khusus akun tersebut)
+    // 1. Ambil daftar user_settings
     const urlSet = targetUid
       ? `${SB_URL}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(targetUid)}&select=user_id,settings`
       : `${SB_URL}/rest/v1/user_settings?select=user_id,settings`;
@@ -129,31 +130,30 @@ export default async function handler(req, res) {
         </div>
       `;
 
-      // 5. Kirim lewat Resend API
-      const rMail = await fetch('https://api.resend.com/emails', {
+      // 5. Kirim lewat Google Apps Script Web App
+      const rMail = await fetch(GAS_MAIL_URL, {
         method: 'POST',
-        headers: {
-          Authorization: `Bearer ${RESEND_KEY}`,
-          'Content-Type': 'application/json'
-        },
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        redirect: 'follow',
         body: JSON.stringify({
-          from: 'Operasional Driver <onboarding@resend.dev>',
-          to: [emailTujuan],
+          token: GAS_MAIL_TOKEN,
+          to: emailTujuan,
           subject: `📊 Laporan Operasional ${namaBulan} ${y} — Bersih ${rp(net)}`,
-          html
+          html,
+          senderName: 'Dashboard Operasional'
         })
       });
 
-      if (rMail.ok) {
+      const rawText = await rMail.text();
+      let mailRes = null;
+      try { mailRes = JSON.parse(rawText); } catch (e) {}
+
+      if (mailRes && mailRes.ok) {
         terkirim++;
+      } else if (mailRes && mailRes.error) {
+        detailError = mailRes.error;
       } else {
-        const errMail = await rMail.json().catch(() => ({}));
-        const rawMsg = errMail.message || `Resend HTTP ${rMail.status}`;
-        if (/only send testing emails to your own email address/i.test(rawMsg)) {
-          detailError = 'Paket gratis Resend (onboarding@resend.dev) hanya mengizinkan kirim ke email pemilik akun Resend (gedeagusadityadharma@gmail.com). Untuk mengirim ke email lain, verifikasi domain sendiri di resend.com.';
-        } else {
-          detailError = rawMsg;
-        }
+        detailError = 'Gagal terhubung ke Google Apps Script. Pastikan akses Web App diatur ke "Siapa saja" (Anyone).';
       }
     }
 
