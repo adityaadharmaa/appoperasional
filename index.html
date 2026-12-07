@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="manifest.json">
-<title>Dashboard Operasional · Pro V16.3</title>
+<title>Dashboard Operasional · Pro V16.4</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js?v=5"></script>
@@ -60,7 +60,7 @@ body.dark .divide-slate-100>*{border-color:#334155!important}body.dark svg text{
 <header class="bg-emerald-900 text-white px-5 pt-6 pb-24">
   <div class="max-w-xl md:max-w-4xl xl:max-w-6xl mx-auto"><div class="flex items-center justify-between gap-2">
     <div class="min-w-0">
-      <p class="text-[11px] text-emerald-300 font-semibold truncate" id="userBadge">Dashboard Operasional · Pro V16.3</p>
+      <p class="text-[11px] text-emerald-300 font-semibold truncate" id="userBadge">Dashboard Operasional · Pro V16.4</p>
       <h1 class="text-xl font-extrabold mt-0.5 truncate" id="sapaUser">Halo, Bli Gede 👋</h1>
       <div class="flex flex-wrap gap-x-3 gap-y-1 mt-1">
         <button onclick="bukaSet()" class="text-[10px] font-semibold text-emerald-300 underline">⚙️ Pengaturan</button>
@@ -74,6 +74,7 @@ body.dark .divide-slate-100>*{border-color:#334155!important}body.dark svg text{
   <nav id="topnav" class="hidden md:flex items-center gap-2 mt-4">
     <button id="tnav-beranda" onclick="tab('beranda')" class="px-4 py-2 rounded-xl text-xs font-bold bg-white text-emerald-800">📊 Beranda</button>
     <button id="tnav-riwayat" onclick="tab('riwayat')" class="px-4 py-2 rounded-xl text-xs font-bold text-emerald-100 hover:bg-emerald-800">📜 Riwayat</button>
+    <button id="tnav-tour" onclick="tab('tour')" class="px-4 py-2 rounded-xl text-xs font-bold text-emerald-100 hover:bg-emerald-800">🏝️ Tour</button>
     <button id="tnav-cicilan" onclick="tab('cicilan')" class="px-4 py-2 rounded-xl text-xs font-bold text-emerald-100 hover:bg-emerald-800">💳 Cicilan</button>
     <button id="tnav-analisis" onclick="tab('analisis')" class="px-4 py-2 rounded-xl text-xs font-bold text-emerald-100 hover:bg-emerald-800">📈 Analisis</button>
     <button onclick="openModal()" class="ml-auto px-4 py-2 rounded-xl text-xs font-bold bg-emerald-500 text-white hover:bg-emerald-400">+ Catat transaksi</button>
@@ -125,20 +126,24 @@ body.dark .divide-slate-100>*{border-color:#334155!important}body.dark svg text{
     <div id="list" class="space-y-1.5"></div>
   </section>
 
+  <!-- TOUR & ESTIMATOR -->
+  <section id="tab-tour" class="space-y-3 hidden"><div id="tourTabBox" class="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start"></div></section>
+
   <!-- CICILAN & TABUNGAN -->
   <section id="tab-cicilan" class="space-y-3 hidden"><div id="cicilanTabBox" class="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start"></div></section>
 
   <!-- ANALISIS -->
-  <section id="tab-analisis" class="space-y-3 hidden"><div id="tourEstimatorBox"></div><div id="analisis" class="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start"></div></section>
+  <section id="tab-analisis" class="space-y-3 hidden"><div id="analisis" class="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start"></div></section>
 </main>
 
 <!-- NAVIGASI BAWAH (MOBILE) -->
-<nav class="fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur border-t border-slate-200 py-2.5 px-6 flex justify-around items-center z-40 md:hidden">
-  <button id="nav-beranda" onclick="tab('beranda')" class="flex flex-col items-center text-[10px] text-emerald-700 font-bold"><span class="text-lg">📊</span><span>Beranda</span></button>
-  <button id="nav-riwayat" onclick="tab('riwayat')" class="flex flex-col items-center text-[10px] text-slate-400 font-semibold"><span class="text-lg">📜</span><span>Riwayat</span></button>
-  <button onclick="openModal()" class="w-14 h-14 bg-emerald-600 text-white text-3xl font-light rounded-full shadow-xl flex items-center justify-center -mt-8">+</button>
-  <button id="nav-cicilan" onclick="tab('cicilan')" class="flex flex-col items-center text-[10px] text-slate-400 font-semibold"><span class="text-lg">💳</span><span>Cicilan</span></button>
-  <button id="nav-analisis" onclick="tab('analisis')" class="flex flex-col items-center text-[10px] text-slate-400 font-semibold"><span class="text-lg">📈</span><span>Analisis</span></button>
+<nav class="fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur border-t border-slate-200 py-2 px-2 flex justify-around items-center z-40 md:hidden">
+  <button id="nav-beranda" onclick="tab('beranda')" class="flex flex-col items-center text-[10px] text-emerald-700 font-bold min-w-[46px]"><span class="text-base">📊</span><span>Beranda</span></button>
+  <button id="nav-riwayat" onclick="tab('riwayat')" class="flex flex-col items-center text-[10px] text-slate-400 font-semibold min-w-[46px]"><span class="text-base">📜</span><span>Riwayat</span></button>
+  <button onclick="openModal()" class="w-12 h-12 bg-emerald-600 text-white text-2xl font-light rounded-full shadow-xl flex items-center justify-center -mt-6 shrink-0">+</button>
+  <button id="nav-tour" onclick="tab('tour')" class="flex flex-col items-center text-[10px] text-slate-400 font-semibold min-w-[46px]"><span class="text-base">🏝️</span><span>Tour</span></button>
+  <button id="nav-cicilan" onclick="tab('cicilan')" class="flex flex-col items-center text-[10px] text-slate-400 font-semibold min-w-[46px]"><span class="text-base">💳</span><span>Cicilan</span></button>
+  <button id="nav-analisis" onclick="tab('analisis')" class="flex flex-col items-center text-[10px] text-slate-400 font-semibold min-w-[46px]"><span class="text-base">📈</span><span>Analisis</span></button>
 </nav>
 
 <!-- MODAL TRANSAKSI -->
@@ -197,8 +202,8 @@ body.dark .divide-slate-100>*{border-color:#334155!important}body.dark svg text{
 </div>
 
 <!-- MODUL JAVASCRIPT TERPISAH -->
-<script src="js/api.js?v=2"></script>
-<script src="js/calc.js?v=2"></script>
-<script src="js/ui.js?v=4"></script>
+<script src="js/api.js?v=3"></script>
+<script src="js/calc.js?v=3"></script>
+<script src="js/ui.js?v=5"></script>
 </body>
 </html>
