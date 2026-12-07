@@ -7,7 +7,11 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="manifest.json">
-<title>Dashboard Operasional · Pro V16.6</title>
+<link rel="preconnect" href="https://cdn.tailwindcss.com" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<title>Dashboard Operasional · Pro V16.7</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js?v=5"></script>
@@ -23,8 +27,8 @@ body.dark .divide-slate-100>*{border-color:#334155!important}body.dark svg text{
 <body class="bg-[#f3f6f4] text-slate-800 pb-28 md:pb-10 min-h-screen">
 <div id="toast" class="hidden"></div>
 
-<!-- LAYAR LOGIN & DAFTAR -->
-<div id="auth" class="fixed inset-0 z-[70] bg-emerald-900 flex items-center justify-center p-5 overflow-y-auto">
+<!-- LAYAR LOGIN & DAFTAR (Sembunyi otomatis jika sesi login tersimpan) -->
+<div id="auth" class="hidden fixed inset-0 z-[70] bg-emerald-900 flex items-center justify-center p-5 overflow-y-auto">
   <div class="bg-white rounded-3xl p-6 w-full max-w-sm space-y-4 shadow-2xl my-auto">
     <div class="text-center">
       <div class="w-14 h-14 bg-emerald-50 text-emerald-700 rounded-2xl flex items-center justify-center text-3xl mx-auto mb-2">🚖</div>
@@ -55,12 +59,22 @@ body.dark .divide-slate-100>*{border-color:#334155!important}body.dark svg text{
     </form>
   </div>
 </div>
+<script>
+try {
+  var _hasSess = Object.keys(localStorage).some(function(k) {
+    return /^sb-.*-auth-token$/.test(k) && localStorage.getItem(k);
+  });
+  if (!_hasSess) document.getElementById('auth').classList.remove('hidden');
+} catch (e) {
+  document.getElementById('auth').classList.remove('hidden');
+}
+</script>
 
 <!-- HEADER UTAMA -->
 <header class="bg-emerald-900 text-white px-5 pt-6 pb-24">
   <div class="max-w-xl md:max-w-4xl xl:max-w-6xl mx-auto"><div class="flex items-center justify-between gap-2">
     <div class="min-w-0">
-      <p class="text-[11px] text-emerald-300 font-semibold truncate" id="userBadge">Dashboard Operasional · Pro V16.6</p>
+      <p class="text-[11px] text-emerald-300 font-semibold truncate" id="userBadge">Dashboard Operasional · Pro V16.7</p>
       <h1 class="text-xl font-extrabold mt-0.5 truncate" id="sapaUser">Halo, Bli Gede 👋</h1>
       <div class="flex flex-wrap gap-x-3 gap-y-1 mt-1">
         <button onclick="bukaSet()" class="text-[10px] font-semibold text-emerald-300 underline">⚙️ Pengaturan</button>
@@ -204,6 +218,6 @@ body.dark .divide-slate-100>*{border-color:#334155!important}body.dark svg text{
 <!-- MODUL JAVASCRIPT TERPISAH -->
 <script src="js/api.js?v=3"></script>
 <script src="js/calc.js?v=3"></script>
-<script src="js/ui.js?v=7"></script>
+<script src="js/ui.js?v=8"></script>
 </body>
 </html>
