@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<title>Dashboard Operasional · Pro V16.7</title>
+<title>Dashboard Operasional · Pro V17.0</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js?v=5"></script>
@@ -74,7 +74,7 @@ try {
 <header class="bg-emerald-900 text-white px-5 pt-6 pb-24">
   <div class="max-w-xl md:max-w-4xl xl:max-w-6xl mx-auto"><div class="flex items-center justify-between gap-2">
     <div class="min-w-0">
-      <p class="text-[11px] text-emerald-300 font-semibold truncate" id="userBadge">Dashboard Operasional · Pro V16.7</p>
+      <p class="text-[11px] text-emerald-300 font-semibold truncate" id="userBadge">Dashboard Operasional · Pro V17.0</p>
       <h1 class="text-xl font-extrabold mt-0.5 truncate" id="sapaUser">Halo, Bli Gede 👋</h1>
       <div class="flex flex-wrap gap-x-3 gap-y-1 mt-1">
         <button onclick="bukaSet()" class="text-[10px] font-semibold text-emerald-300 underline">⚙️ Pengaturan</button>
@@ -115,11 +115,24 @@ try {
       </div>
     </div>
 
+    <div id="dompetBox" class="md:col-span-2 empty:hidden"></div>
     <div id="gamifikasiBox" class="empty:hidden"></div>
     <div id="wawasanBox" class="empty:hidden"></div>
     <div id="hariIni" class="card p-5"></div>
-    <div class="card p-4"><p class="lbl mb-2">⚡ Input cepat</p><div id="quick" class="flex gap-2 overflow-x-auto pb-1"></div><div class="flex gap-1.5 mt-3"><select id="tripK" class="inp !w-24"><option>GrabCar</option><option>GoCar</option></select><input id="tripN" type="number" inputmode="numeric" placeholder="Nominal trip (Rp)" class="inp"><button onclick="trip(0)" class="shrink-0 px-3 rounded-xl bg-emerald-600 text-white text-xs font-bold">+ Trip</button><button onclick="trip(1)" class="shrink-0 px-3 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-100 text-xs font-bold">+ Tip</button></div>
-      <div id="timerBox" class="mt-3 pt-3 border-t border-slate-100"></div></div>
+    <div class="card p-4">
+      <p class="lbl mb-2">⚡ Input cepat</p>
+      <div id="quick" class="flex gap-2 overflow-x-auto pb-1"></div>
+      <div class="flex gap-1.5 mt-3">
+        <select id="tripK" class="inp !w-24"><option>GrabCar</option><option>GoCar</option></select>
+        <select id="tripM" class="inp !w-24"><option value="Bank">🏦 App/Bank</option><option value="Tunai">💵 Tunai</option></select>
+        <input id="tripN" type="number" inputmode="numeric" placeholder="Nominal (Rp)" class="inp">
+      </div>
+      <div class="grid grid-cols-2 gap-1.5 mt-2">
+        <button onclick="trip(0)" class="py-2 px-3 rounded-xl bg-emerald-600 text-white text-xs font-bold">+ Trip</button>
+        <button onclick="trip(1)" class="py-2 px-3 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-100 text-xs font-bold">+ Tip</button>
+      </div>
+      <div id="timerBox" class="mt-3 pt-3 border-t border-slate-100"></div>
+    </div>
     <div id="notif" class="space-y-2 empty:hidden md:col-span-2"></div>
     <div id="kpi" class="grid grid-cols-2 md:grid-cols-4 gap-3 md:col-span-2"></div>
 
@@ -135,7 +148,7 @@ try {
     <div class="card p-4 space-y-3">
       <div class="flex justify-between items-center"><h3 class="font-bold text-sm">Riwayat transaksi</h3><span id="cnt" class="text-[10px] bg-emerald-100 text-emerald-700 font-bold px-2 py-0.5 rounded-full">0 Data</span></div>
       <div id="pills" class="flex gap-1.5 overflow-x-auto pb-1 text-[11px]"></div>
-      <input id="cari" oninput="limit=40;renderTx()" placeholder="🔍 Cari keterangan / jenis..." class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-emerald-500">
+      <input id="cari" oninput="limit=40;renderTx()" placeholder="🔍 Cari keterangan / jenis / tunai / bank..." class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-emerald-500">
     </div>
     <div id="list" class="space-y-1.5"></div>
   </section>
@@ -167,12 +180,20 @@ try {
     <form id="formTx" onsubmit="simpan(event)" class="space-y-3">
       <div><label class="lbl">Tanggal *</label><input type="date" id="tanggal" required class="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500"></div>
       <div><label class="lbl">Kategori *</label><select id="kategori" class="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none"><option>GrabCar</option><option>GoCar</option><option>Pribadi</option><option>Keluarga</option><option>Tabungan</option></select></div>
-      <div><label class="lbl">Jenis transaksi *</label><select id="jenis" onchange="ubahJenis()" class="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none">
+      <div><label class="lbl">Jenis transaksi *</label><select id="jenis" onchange="ubahJenis(true)" class="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none">
         <optgroup label="🚖 Operasional bisnis"><option>Pendapatan Kotor</option><option>Jam On-Bid</option><option>Jarak (KM)</option><option>Bensin</option><option>Charging / Listrik</option><option>Parkir</option><option>Tol / Bandara</option><option>Komisi</option><option>Iuran / Fee Vendor</option><option>Sewa Mobil</option><option>Cuci Mobil</option><option>Servis / Perawatan</option></optgroup>
         <optgroup label="💼 Pendapatan lain"><option>Pendapatan Tamu Offline</option><option>Pendapatan Lain-lain</option><option>Pendapatan Sewa Les</option></optgroup>
         <optgroup label="🏡 Pribadi & keluarga"><option>Tagihan / Cicilan</option><option>Pengeluaran Lainnya</option><option>Makan / Minum</option><option>Kebutuhan Anak</option></optgroup>
-        <optgroup id="optTabungan" label="🏦 Mutasi tabungan"></optgroup>
+        <optgroup id="optTabungan" label="🏦 Mutasi tabungan & dompet"></optgroup>
       </select></div>
+      <div id="metodeBox">
+        <label class="lbl">Metode pembayaran / dompet *</label>
+        <div class="grid grid-cols-2 gap-2 mt-1">
+          <button type="button" id="btnMetTunai" onclick="setMetodeModal('Tunai')" class="py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5">💵 Tunai (Cash)</button>
+          <button type="button" id="btnMetBank" onclick="setMetodeModal('Bank')" class="py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5">🏦 Bank / E-Wallet</button>
+        </div>
+        <input type="hidden" id="metodeVal" value="Bank">
+      </div>
       <div id="energiBox" class="hidden space-y-3"><div><label id="energiLbl" class="lbl">Jenis BBM</label><select id="energiPilih" onchange="hitungQtyOtomatis()" class="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none"></select></div><div><label id="energiQtyLbl" class="lbl">Jumlah liter (opsional)</label><input id="energiQty" type="number" step="any" placeholder="0" class="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500"></div></div>
       <div><label class="lbl">Keterangan</label><input id="keterangan" placeholder="Contoh: Beli Pertalite / Iuran mingguan GoCar" class="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500"></div>
       <div><label class="lbl">Tamu langganan (opsional)</label><input id="tamu" list="tamuList" placeholder="Mis. Pak Lulik" class="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500"><datalist id="tamuList"></datalist></div>
@@ -216,8 +237,14 @@ try {
 </div>
 
 <!-- MODUL JAVASCRIPT TERPISAH -->
-<script src="js/api.js?v=3"></script>
-<script src="js/calc.js?v=3"></script>
-<script src="js/ui.js?v=8"></script>
+<script src="js/api.js?v=4"></script>
+<script src="js/calc.js?v=4"></script>
+<script src="js/ui.js?v=9"></script>
+
+<!-- VERCEL SPEED INSIGHTS -->
+<script>
+  window.si = window.si || function () { (window.siq = window.siq || []).push(arguments); };
+</script>
+<script defer src="/_vercel/speed-insights/script.js"></script>
 </body>
 </html>
