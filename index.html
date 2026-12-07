@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="id">
 <head>
@@ -7,7 +8,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="manifest.json">
-<title>Dashboard Operasional · Pro V16.0</title>
+<title>Dashboard Operasional · Pro V16.1</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js?v=5"></script>
@@ -60,7 +61,7 @@ body.dark .divide-slate-100>*{border-color:#334155!important}body.dark svg text{
 <header class="bg-emerald-900 text-white px-5 pt-6 pb-24">
   <div class="max-w-xl md:max-w-4xl xl:max-w-6xl mx-auto"><div class="flex items-center justify-between gap-2">
     <div class="min-w-0">
-      <p class="text-[11px] text-emerald-300 font-semibold truncate" id="userBadge">Dashboard Operasional · Pro V16.0</p>
+      <p class="text-[11px] text-emerald-300 font-semibold truncate" id="userBadge">Dashboard Operasional · Pro V16.1</p>
       <h1 class="text-xl font-extrabold mt-0.5 truncate" id="sapaUser">Halo, Bli Gede 👋</h1>
       <div class="flex flex-wrap gap-x-3 gap-y-1 mt-1">
         <button onclick="bukaSet()" class="text-[10px] font-semibold text-emerald-300 underline">⚙️ Pengaturan</button>
@@ -169,6 +170,14 @@ body.dark .divide-slate-100>*{border-color:#334155!important}body.dark svg text{
     <div class="flex justify-between items-center pb-2 border-b"><h3 class="font-bold text-lg">Pengaturan</h3><button onclick="tutupSet()" class="text-slate-400 text-2xl font-bold">&times;</button></div>
     
     <div><p class="lbl mb-1.5">👤 Nama panggilan di header</p><input id="setNama" type="text" placeholder="Contoh: Bli Gede" class="inp"></div>
+    <div>
+      <p class="lbl mb-1.5">📧 Email laporan bulanan otomatis (tiap tgl 1)</p>
+      <div class="flex gap-1.5">
+        <input id="setEmail" type="email" placeholder="nama@email.com" class="inp">
+        <button type="button" id="btnTesEmail" onclick="tesKirimEmail()" class="shrink-0 px-3 py-2 rounded-xl bg-sky-50 text-sky-700 border border-sky-200 text-xs font-bold">Tes Kirim</button>
+      </div>
+      <p class="text-[10px] text-slate-400 mt-1">Rekap bulan sebelumnya otomatis dikirim tiap tanggal 1 jam 08:00 WITA.</p>
+    </div>
     <div><p class="lbl mb-1.5">💳 Jadwal cicilan (satu baris: nama tanggal nominal)</p><textarea id="setJadwal" rows="6" class="inp" placeholder="Spinjam 16/10/2026 592035&#10;Spinjam 20/11/2026 450000&#10;Spaylater 25/10/2026 449573"></textarea><p class="text-[10px] text-slate-400 mt-1">Isi hanya yang belum dibayar. Cicilan yang dibayar lewat tombol Bayar tidak perlu diketik lagi.</p></div>
     <div>
       <div class="flex justify-between items-center mb-1.5">
@@ -191,6 +200,6 @@ body.dark .divide-slate-100>*{border-color:#334155!important}body.dark svg text{
 <!-- MODUL JAVASCRIPT TERPISAH -->
 <script src="js/api.js?v=1"></script>
 <script src="js/calc.js?v=1"></script>
-<script src="js/ui.js?v=1"></script>
+<script src="js/ui.js?v=2"></script>
 </body>
 </html>
