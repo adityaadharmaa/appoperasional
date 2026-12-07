@@ -123,7 +123,7 @@ function render() {
   isiOpsiTabungan();
   const nama = (DB.set && DB.set.nama) || 'Bli Gede';
   $('sapaUser').textContent = 'Halo, ' + nama + ' 👋';
-  if (USER && USER.email) $('userBadge').textContent = USER.email + ' · Pro V16.4';
+  if (USER && USER.email) $('userBadge').textContent = USER.email + ' · Pro V16.5';
 
   const sel = $('periode').value, ann = sel === 'ANNUAL', r = ringkas(sel);
   $('badge').textContent = ann ? 'Tahun ' + TAHUN : sel;
@@ -466,10 +466,78 @@ function wawasanCard(sel, r, ann) {
 }
 
 let TOUR_BKM = 800;
+
+// Kamus paket & rute wisata populer Bali (estimasi PP dari Bali Selatan / Bandara)
+const DESTINASI_BALI = [
+  {nama:'Bandara - Kuta / Legian', tp:'drop', km:12, pk:15000, hg:150000},
+  {nama:'Bandara - Seminyak', tp:'drop', km:16, pk:15000, hg:200000},
+  {nama:'Bandara - Jimbaran / Ungasan', tp:'drop', km:15, pk:15000, hg:200000},
+  {nama:'Bandara - Nusa Dua / Tanjung Benoa', tp:'drop', km:18, pk:25000, hg:250000},
+  {nama:'Bandara - Sanur', tp:'drop', km:18, pk:15000, hg:250000},
+  {nama:'Bandara - Canggu / Pererenan', tp:'drop', km:24, pk:15000, hg:300000},
+  {nama:'Bandara - Uluwatu / Pecatu', tp:'drop', km:25, pk:15000, hg:300000},
+  {nama:'Bandara - Tanah Lot', tp:'drop', km:35, pk:15000, hg:350000},
+  {nama:'Bandara - Ubud', tp:'drop', km:42, pk:15000, hg:400000},
+  {nama:'Bandara - Sidemen', tp:'drop', km:62, pk:15000, hg:550000},
+  {nama:'Bandara - Candidasa', tp:'drop', km:68, pk:15000, hg:600000},
+  {nama:'Bandara - Lovina', tp:'drop', km:95, pk:15000, hg:800000},
+  {nama:'Bandara - Amed', tp:'drop', km:105, pk:15000, hg:850000},
+  {nama:'Bandara - Gilimanuk', tp:'drop', km:135, pk:15000, hg:1000000},
+  {nama:'Pelabuhan Sanur', tp:'drop', km:20, pk:15000, hg:250000},
+  {nama:'Pelabuhan Padangbai', tp:'drop', km:58, pk:15000, hg:500000},
+  {nama:'Half Day Uluwatu & Kecak', tp:'half', km:55, pk:15000, hg:450000},
+  {nama:'Half Day GWK & Pantai Melasti', tp:'half', km:45, pk:20000, hg:450000},
+  {nama:'Half Day Tanah Lot Sunset', tp:'half', km:65, pk:15000, hg:450000},
+  {nama:'Half Day Ubud Center', tp:'half', km:75, pk:15000, hg:500000},
+  {nama:'Half Day Nusa Dua Water Sport', tp:'half', km:40, pk:15000, hg:400000},
+  {nama:'Full Day Uluwatu, Melasti & Jimbaran', tp:'full', km:70, pk:25000, hg:600000},
+  {nama:'Full Day Bali Safari & Tegenungan', tp:'full', km:85, pk:20000, hg:650000},
+  {nama:'Full Day Ubud & Tegalalang', tp:'full', km:95, pk:20000, hg:650000},
+  {nama:'Full Day Ubud, Tirta Empul & Penglipuran', tp:'full', km:115, pk:25000, hg:700000},
+  {nama:'Full Day Jatiluwih & Tanah Lot', tp:'full', km:120, pk:20000, hg:700000},
+  {nama:'Full Day Bedugul, Ulun Danu & Tanah Lot', tp:'full', km:130, pk:25000, hg:750000},
+  {nama:'Full Day Kintamani & Ubud', tp:'full', km:135, pk:25000, hg:750000},
+  {nama:'Full Day Besakih & Penglipuran', tp:'full', km:145, pk:25000, hg:800000},
+  {nama:'Full Day Tirta Gangga & Taman Ujung', tp:'full', km:165, pk:25000, hg:850000},
+  {nama:'Full Day Lempuyang (Gate of Heaven)', tp:'full', km:175, pk:30000, hg:900000},
+  {nama:'Full Day Sekumpul Waterfall', tp:'full', km:175, pk:25000, hg:900000},
+  {nama:'Full Day Lovina Dolphin & Gitgit', tp:'full', km:195, pk:25000, hg:950000}
+];
+
+// Basis jarak pulang-pergi (KM) per titik wisata untuk perhitungan rute gabungan
+const SPOT_BALI = {
+  'kuta':24, 'legian':26, 'seminyak':32, 'jimbaran':25, 'ungasan':35,
+  'nusa dua':36, 'tanjung benoa':40, 'sanur':36, 'denpasar':40,
+  'gwk':30, 'melasti':42, 'pandawa':42, 'padang padang':48, 'bingin':48, 'uluwatu':52,
+  'canggu':48, 'pererenan':52, 'tanah lot':65,
+  'ubud':80, 'monkey forest':78, 'tegenungan':72, 'bali safari':78,
+  'tegalalang':95, 'alas harum':95, 'tirta empul':105, 'penglipuran':110,
+  'jatiluwih':115, 'bedugul':125, 'ulun danu':125, 'handara':130, 'wanagiri':135,
+  'kintamani':135, 'batur':135, 'sidemen':120, 'candidasa':135, 'padangbai':115,
+  'besakih':140, 'tirta gangga':160, 'taman ujung':165, 'lempuyang':175,
+  'gitgit':170, 'sekumpul':175, 'lovina':190, 'amed':205, 'tulamben':195, 'gilimanuk':265
+};
+
+function getCustomRuteTour() {
+  return (DB && DB.set && Array.isArray(DB.set.ruteTour)) ? DB.set.ruteTour : [];
+}
+
 function tourEstimatorCard(r) {
   TOUR_BKM = r.energiKm > 0 ? r.energiKm : 800;
   const tamuOpts = daftarTamu().map(n => '<option value="' + esc(n) + '">').join('');
-  return sec('🏝️ Estimator tour & trip tamu offline', 'Hitung kelayakan tarif sebelum deal. Energi memakai rata-rata Rp' + Math.round(TOUR_BKM) + '/KM periode ini.',
+  const customRutes = getCustomRuteTour();
+  const destOpts = customRutes.map(d => '<option value="' + esc(d.nama) + '">⭐ ' + d.km + ' KM · ' + rp(d.hg) + '</option>')
+    .concat(DESTINASI_BALI.map(d => '<option value="' + esc(d.nama) + '">' + d.km + ' KM · ' + rp(d.hg) + '</option>')).join('');
+
+  return sec('🏝️ Estimator tour & trip tamu offline', 'Pilih/ketik nama destinasi, KM & rekomendasi harga otomatis terisi. Energi memakai Rp' + Math.round(TOUR_BKM) + '/KM.',
+   '<div class="space-y-2 mb-2.5">' +
+     '<div>' +
+       '<div class="flex justify-between items-center"><label class="lbl">📍 Destinasi / rute (pilih atau ketik bebas)</label><button type="button" onclick="simpanRuteTour()" class="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-200">💾 Simpan Rute</button></div>' +
+       '<input id="tourDest" list="tourDestList" oninput="pilihDestinasiTour()" placeholder="Ketik mis. Uluwatu, Kintamani, atau GWK, Melasti, Uluwatu" class="inp mt-1 font-semibold">' +
+       '<datalist id="tourDestList">' + destOpts + '</datalist>' +
+       '<p id="tourDestHint" class="text-[10px] text-slate-400 mt-1">Bisa ketik beberapa tujuan dipisah koma, mis. <i>Ubud, Tegalalang, Kintamani</i>.</p>' +
+     '</div>' +
+   '</div>' +
    '<div class="grid grid-cols-2 gap-2">' +
      '<div><label class="lbl">Tipe trip</label><select id="tourTipe" onchange="hitungTour()" class="inp mt-1"><option value="half">Half day (6 jam)</option><option value="full" selected>Full day (12 jam)</option><option value="drop">Transfer / antar</option></select></div>' +
      '<div><label class="lbl">Perkiraan jarak (KM)</label><input id="tourKm" type="number" inputmode="numeric" value="100" oninput="hitungTour()" class="inp mt-1"></div>' +
@@ -479,6 +547,95 @@ function tourEstimatorCard(r) {
      '<div><label class="lbl">Nama tamu (opsional)</label><input id="tourTamu" list="tourTamuList" placeholder="Mis. Mr. John" class="inp mt-1"><datalist id="tourTamuList">' + tamuOpts + '</datalist></div>' +
    '</div>' +
    '<div id="tourResult" class="bg-slate-50 rounded-xl p-3.5 mt-3 space-y-1.5 text-xs border border-slate-100"></div>');
+}
+
+function pilihDestinasiTour() {
+  const raw = ($('tourDest').value || '').trim();
+  const hint = $('tourDestHint');
+  if (!raw) {
+    if (hint) hint.innerHTML = 'Bisa ketik beberapa tujuan dipisah koma, mis. <i>Ubud, Tegalalang, Kintamani</i>.';
+    hitungTour();
+    return;
+  }
+  const low = raw.toLowerCase();
+
+  // 1. Cek rute tersimpan milik Bli dulu
+  const custom = getCustomRuteTour().find(d => d.nama.toLowerCase() === low);
+  if (custom) {
+    $('tourTipe').value = custom.tp || 'full';
+    $('tourKm').value = custom.km;
+    $('tourParkir').value = custom.pk || 0;
+    $('tourHarga').value = custom.hg;
+    if (hint) hint.innerHTML = '⭐ Rute tersimpan: <b>' + custom.km + ' KM</b> · Tarif <b>' + rp(custom.hg) + '</b>';
+    hitungTour();
+    return;
+  }
+
+  // 2. Cek kecocokan persis dari kamus paket wisata Bali
+  const exact = DESTINASI_BALI.find(d => d.nama.toLowerCase() === low);
+  if (exact) {
+    $('tourTipe').value = exact.tp;
+    $('tourKm').value = exact.km;
+    $('tourParkir').value = exact.pk;
+    $('tourHarga').value = exact.hg;
+    if (hint) hint.innerHTML = '✅ Paket otomatis: <b>' + exact.km + ' KM</b> · Rekomendasi <b>' + rp(exact.hg) + '</b>';
+    hitungTour();
+    return;
+  }
+
+  // 3. Hitung otomatis berdasarkan nama tempat / gabungan beberapa destinasi
+  const parts = low.split(/[,+&/\-]+|\bke\b|\bto\b/i).map(s => s.trim()).filter(Boolean);
+  const spotKeys = Object.keys(SPOT_BALI);
+  const matched = [];
+  parts.forEach(p => {
+    const found = spotKeys.find(k => p.indexOf(k) >= 0 || (p.length >= 4 && k.indexOf(p) >= 0));
+    if (found && matched.indexOf(found) < 0) matched.push(found);
+  });
+
+  if (matched.length > 0) {
+    const isTransfer = /bandara|airport|transfer|antar|jemput|pelabuhan/i.test(low) && matched.length <= 2;
+    const maxKm = Math.max.apply(null, matched.map(k => SPOT_BALI[k]));
+    const extraStops = Math.max(0, matched.length - 1);
+    const km = isTransfer ? Math.max(10, Math.round(maxKm * 0.55)) : (maxKm + extraStops * 15);
+    const pk = isTransfer ? 15000 : (15000 + extraStops * 5000);
+    const tp = isTransfer ? 'drop' : (km <= 65 ? 'half' : 'full');
+    const jam = tp === 'half' ? 6 : tp === 'full' ? 12 : Math.max(1.5, Math.round(km / 30));
+    const rawHg = (km * TOUR_BKM) + pk + (jam * 45000);
+    const minHg = tp === 'drop' ? 150000 : tp === 'half' ? 400000 : 600000;
+    const hg = Math.max(minHg, Math.ceil(rawHg / 50000) * 50000);
+
+    $('tourTipe').value = tp;
+    $('tourKm').value = km;
+    $('tourParkir').value = pk;
+    $('tourHarga').value = hg;
+    if (hint) hint.innerHTML = '📍 Estimasi otomatis (' + matched.length + ' titik): <b>~' + km + ' KM</b> · Rekomendasi <b>' + rp(hg) + '</b>';
+    hitungTour();
+    return;
+  }
+
+  if (hint) hint.innerHTML = 'Destinasi baru — sesuaikan KM & harga manual, lalu ketuk <b>💾 Simpan Rute</b> agar tersimpan.';
+  hitungTour();
+}
+
+async function simpanRuteTour() {
+  const nama = ($('tourDest').value || '').trim();
+  if (!nama) { toast('Ketik nama destinasi / rute terlebih dahulu.', true); return; }
+  const tp = $('tourTipe').value, km = +$('tourKm').value || 0, pk = +$('tourParkir').value || 0, hg = +$('tourHarga').value || 0;
+  const list = getCustomRuteTour().filter(x => x.nama.toLowerCase() !== nama.toLowerCase());
+  list.unshift({nama:nama, tp:tp, km:km, pk:pk, hg:hg});
+  try {
+    const r = await API.set({ruteTour: list});
+    if (!r.ok) throw new Error(r.error);
+    if (DB && DB.set) DB.set.ruteTour = list;
+    toast('Rute "' + nama + '" (' + km + ' KM · ' + rp(hg) + ') tersimpan ✅');
+    const dl = $('tourDestList');
+    if (dl) {
+      dl.innerHTML = list.map(d => '<option value="' + esc(d.nama) + '">⭐ ' + d.km + ' KM · ' + rp(d.hg) + '</option>')
+        .concat(DESTINASI_BALI.map(d => '<option value="' + esc(d.nama) + '">' + d.km + ' KM · ' + rp(d.hg) + '</option>')).join('');
+    }
+  } catch (er) {
+    toast('Gagal menyimpan rute: ' + er.message, true);
+  }
 }
 
 function hitungTour() {
@@ -500,24 +657,27 @@ function hitungTour() {
 }
 
 function catatDariTour() {
+  const dest = ($('tourDest').value || '').trim();
   const tp = $('tourTipe').value, km = +$('tourKm').value || 0, hg = +$('tourHarga').value || 0, tm = ($('tourTamu').value || '').trim();
   const labelTp = tp === 'half' ? 'Half Day Tour' : tp === 'full' ? 'Full Day Tour' : 'Airport / Transfer';
   openModal();
   $('kategori').value = 'Pribadi';
   $('jenis').value = 'Pendapatan Tamu Offline';
   ubahJenis();
-  $('keterangan').value = labelTp + (km > 0 ? ' (' + km + ' KM)' : '');
+  $('keterangan').value = (dest ? dest : labelTp) + (km > 0 ? ' (' + km + ' KM)' : '');
   $('tamu').value = tm;
   $('nominal').value = hg > 0 ? hg : '';
 }
 
 function kirimPenawaranTour() {
+  const dest = ($('tourDest').value || '').trim();
   const tp = $('tourTipe').value, km = +$('tourKm').value || 0, hg = +$('tourHarga').value || 0, tm = ($('tourTamu').value || '').trim();
   const labelTp = tp === 'half' ? 'Half Day Private Tour (6 Hours)' : tp === 'full' ? 'Full Day Private Tour (12 Hours)' : 'Private Airport / Hotel Transfer';
   const teks = (tm ? 'Halo ' + tm + ',\n\n' : 'Halo,\n\n') +
     'Berikut penawaran layanan Private Car & Driver di Bali:\n' +
     '• Paket: ' + labelTp + '\n' +
-    (km > 0 ? '• Estimasi Rute: ~' + km + ' KM\n' : '') +
+    (dest ? '• Rute / Destinasi: ' + dest + '\n' : '') +
+    (km > 0 ? '• Estimasi Jarak: ~' + km + ' KM\n' : '') +
     '• Tarif All-In (Mobil + Driver + BBM): *' + rp(hg) + '*\n\n' +
     'Terima kasih, ditunggu konfirmasinya!';
   window.open('https://wa.me/?text=' + encodeURIComponent(teks), '_blank');
