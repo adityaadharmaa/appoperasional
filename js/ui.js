@@ -144,7 +144,7 @@ function dompetCard(sel) {
         '<p class="text-[10px] text-slate-500 mt-0.5">Masuk ' + singkat(d.tunaiMasuk) + ' · Keluar ' + singkat(d.tunaiKeluar) + '</p>' +
       '</div>' +
       '<div class="bg-sky-50/70 border border-sky-100 rounded-2xl p-3">' +
-        '<div class="flex justify-between items-center"><span class="text-[11px] font-bold text-sky-800">🏦 Bank / E-Wallet</span></div>' +
+        '<div class="flex justify-between items-center"><span class="text-[11px] font-bold text-sky-800">🏦 Bank / E-Wallet (QRIS)</span></div>' +
         '<p class="text-base sm:text-lg font-extrabold mt-0.5 ' + (d.bank < 0 ? 'text-rose-600' : 'text-sky-900') + '">' + rp(d.bank) + '</p>' +
         '<p class="text-[10px] text-slate-500 mt-0.5">Masuk ' + singkat(d.bankMasuk) + ' · Keluar ' + singkat(d.bankKeluar) + '</p>' +
       '</div>' +
