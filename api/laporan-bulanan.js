@@ -138,7 +138,7 @@ export default async function handler(req, res) {
         body: JSON.stringify({
           token: GAS_MAIL_TOKEN,
           to: emailTujuan,
-          subject: `📊 Laporan Operasional ${namaBulan} ${y} — Bersih ${rp(net)}`,
+          subject: `Laporan Operasional ${namaBulan} ${y} — Bersih ${rp(net)}`,
           html,
           senderName: 'Dashboard Operasional'
         })
