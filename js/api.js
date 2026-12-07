@@ -1,4 +1,4 @@
-```javascript
+
 // ===== KONSTANTA & VARIABEL GLOBAL =====
 const BULAN = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
 const HARI = ['Minggu','Senin','Selasa','Rabu','Kamis','Jumat','Sabtu'];
@@ -274,4 +274,3 @@ const API = {
     return {ok:true};
   }
 };
-```
