@@ -698,7 +698,8 @@ async function tesKirimEmail() {
     await API.set({ email: email });
     if (DB && DB.set) DB.set.email = email;
 
-    const res = await fetch('/api/laporan-bulanan?tes=1');
+    const uidParam = (USER && USER.id) ? '&uid=' + encodeURIComponent(USER.id) : '';
+    const res = await fetch('/api/laporan-bulanan?tes=1' + uidParam);
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) {
       throw new Error(data.error || ('Server error HTTP ' + res.status));
