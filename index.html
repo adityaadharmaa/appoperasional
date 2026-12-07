@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="id">
 <head>
@@ -8,7 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="manifest.json">
-<title>Dashboard Operasional · Pro V16.1</title>
+<title>Dashboard Operasional · Pro V16.2</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js?v=5"></script>
@@ -61,7 +60,7 @@ body.dark .divide-slate-100>*{border-color:#334155!important}body.dark svg text{
 <header class="bg-emerald-900 text-white px-5 pt-6 pb-24">
   <div class="max-w-xl md:max-w-4xl xl:max-w-6xl mx-auto"><div class="flex items-center justify-between gap-2">
     <div class="min-w-0">
-      <p class="text-[11px] text-emerald-300 font-semibold truncate" id="userBadge">Dashboard Operasional · Pro V16.1</p>
+      <p class="text-[11px] text-emerald-300 font-semibold truncate" id="userBadge">Dashboard Operasional · Pro V16.2</p>
       <h1 class="text-xl font-extrabold mt-0.5 truncate" id="sapaUser">Halo, Bli Gede 👋</h1>
       <div class="flex flex-wrap gap-x-3 gap-y-1 mt-1">
         <button onclick="bukaSet()" class="text-[10px] font-semibold text-emerald-300 underline">⚙️ Pengaturan</button>
@@ -150,13 +149,13 @@ body.dark .divide-slate-100>*{border-color:#334155!important}body.dark svg text{
       <div><label class="lbl">Tanggal *</label><input type="date" id="tanggal" required class="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500"></div>
       <div><label class="lbl">Kategori *</label><select id="kategori" class="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none"><option>GrabCar</option><option>GoCar</option><option>Pribadi</option><option>Keluarga</option><option>Tabungan</option></select></div>
       <div><label class="lbl">Jenis transaksi *</label><select id="jenis" onchange="ubahJenis()" class="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none">
-        <optgroup label="🚖 Operasional bisnis"><option>Pendapatan Kotor</option><option>Jam On-Bid</option><option>Jarak (KM)</option><option>Bensin</option><option>Charging / Listrik</option><option>Parkir</option><option>Tol / Bandara</option><option>Komisi</option><option>Sewa Mobil</option><option>Cuci Mobil</option><option>Servis / Perawatan</option></optgroup>
+        <optgroup label="🚖 Operasional bisnis"><option>Pendapatan Kotor</option><option>Jam On-Bid</option><option>Jarak (KM)</option><option>Bensin</option><option>Charging / Listrik</option><option>Parkir</option><option>Tol / Bandara</option><option>Komisi</option><option>Iuran / Fee Vendor</option><option>Sewa Mobil</option><option>Cuci Mobil</option><option>Servis / Perawatan</option></optgroup>
         <optgroup label="💼 Pendapatan lain"><option>Pendapatan Tamu Offline</option><option>Pendapatan Lain-lain</option><option>Pendapatan Sewa Les</option></optgroup>
         <optgroup label="🏡 Pribadi & keluarga"><option>Tagihan / Cicilan</option><option>Pengeluaran Lainnya</option><option>Makan / Minum</option><option>Kebutuhan Anak</option></optgroup>
         <optgroup id="optTabungan" label="🏦 Mutasi tabungan"></optgroup>
       </select></div>
       <div id="energiBox" class="hidden space-y-3"><div><label id="energiLbl" class="lbl">Jenis BBM</label><select id="energiPilih" onchange="hitungQtyOtomatis()" class="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none"></select></div><div><label id="energiQtyLbl" class="lbl">Jumlah liter (opsional)</label><input id="energiQty" type="number" step="any" placeholder="0" class="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500"></div></div>
-      <div><label class="lbl">Keterangan</label><input id="keterangan" placeholder="Contoh: Beli Pertalite / Trip 1" class="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500"></div>
+      <div><label class="lbl">Keterangan</label><input id="keterangan" placeholder="Contoh: Beli Pertalite / Iuran mingguan GoCar" class="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500"></div>
       <div><label class="lbl">Tamu langganan (opsional)</label><input id="tamu" list="tamuList" placeholder="Mis. Pak Lulik" class="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500"><datalist id="tamuList"></datalist></div>
       <div><label class="lbl">Nominal / nilai *</label><input type="number" step="any" id="nominal" oninput="hitungQtyOtomatis()" required placeholder="0" class="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500"></div>
       <button type="submit" id="btnSimpan" class="w-full py-3.5 bg-emerald-600 text-white font-bold rounded-xl shadow-lg mt-2 active:bg-emerald-700">Simpan transaksi</button>
@@ -198,8 +197,8 @@ body.dark .divide-slate-100>*{border-color:#334155!important}body.dark svg text{
 </div>
 
 <!-- MODUL JAVASCRIPT TERPISAH -->
-<script src="js/api.js?v=1"></script>
-<script src="js/calc.js?v=1"></script>
-<script src="js/ui.js?v=2"></script>
+<script src="js/api.js?v=2"></script>
+<script src="js/calc.js?v=2"></script>
+<script src="js/ui.js?v=3"></script>
 </body>
 </html>
