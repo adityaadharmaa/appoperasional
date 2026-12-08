@@ -155,7 +155,7 @@ function render() {
 
   const nama = (DB.set && DB.set.nama) || 'Bli Gede';
   $('sapaUser').textContent = 'Halo, ' + nama + ' 👋';
-  if (USER && USER.email) $('userBadge').textContent = USER.email + ' · Pro V18.3';
+  if (USER && USER.email) $('userBadge').textContent = USER.email + ' · Pro V18.5';
 
   isiDropdownDompetCepat();
 
@@ -321,10 +321,14 @@ function hitungQuick() {
 
 async function cepat(i, btn) {
   const q = QL[i]; btn.disabled = true;
+  const wid = $('tripM') ? $('tripM').value : walletPrimaryId();
+  const wObj = getWallets().find(w => w.id === wid);
+  const cleanKet = String(q.ket || '').replace(/\s*\$[^\s#@~$]+/g, '').trim();
+  const ketFinal = (cleanKet + ' $' + wid).trim();
   try {
-    const r = await API.add({tanggal:iso(new Date()), kategori:q.k, jenis:q.j, keterangan:q.ket, nominal:q.n});
+    const r = await API.add({tanggal:iso(new Date()), kategori:q.k, jenis:q.j, keterangan:ketFinal, nominal:q.n});
     if (!r.ok) throw new Error(r.error);
-    toast('Tersimpan: ' + q.label + ' ' + rp(q.n));
+    toast('Tersimpan: ' + q.label + ' (' + (wObj ? wObj.n : wid) + ') ' + rp(q.n));
     loadData(true, true);
   } catch (er) { toast('Gagal: ' + er.message, true); }
   btn.disabled = false;
