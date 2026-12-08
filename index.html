@@ -7,27 +7,17 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="manifest.json">
-<link rel="preconnect" href="https://cdn.tailwindcss.com" crossorigin>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<title>Dashboard Operasional · Pro V17.0</title>
-<script src="https://cdn.tailwindcss.com"></script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="config.js?v=5"></script>
-<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<style>body{font-family:'Plus Jakarta Sans',sans-serif}.card{background:#fff;border-radius:20px;box-shadow:0 1px 2px rgba(6,78,59,.06),0 6px 18px rgba(6,78,59,.05)}body.dark{background:#0f172a;color:#f1f5f9}body.dark .card,body.dark .bg-white{background:#1e293b;color:#f1f5f9}
-body.dark nav{background:rgba(15,23,42,.96);border-color:#334155}body.dark .inp{background:#334155;border-color:#475569;color:#f8fafc}
-body.dark .lbl,body.dark .text-slate-500,body.dark .text-slate-400{color:#94a3b8!important}body.dark .text-slate-800,body.dark .text-slate-700,body.dark .text-slate-600{color:#e2e8f0!important}
-body.dark .bg-slate-50{background:#334155!important}body.dark .bg-slate-100{background:#475569!important}body.dark .bg-emerald-50{background:#12332a!important}body.dark .bg-sky-50{background:#10303c!important}
-body.dark .text-emerald-700,body.dark .text-emerald-800,body.dark .text-emerald-900{color:#6ee7b7!important}body.dark .text-sky-700,body.dark .text-sky-600{color:#7dd3fc!important}body.dark .border-slate-100,body.dark .border-slate-200{border-color:#334155!important}
-body.dark .divide-slate-100>*{border-color:#334155!important}body.dark svg text{fill:#a7f3d0}body.dark .bg-amber-50{background:#3b2f10!important}body.dark .text-amber-700{color:#fcd34d!important}body.dark .text-rose-900{color:#fecdd3!important}body.dark button[style*="eef2ef"]{background:#334155!important}
-.inp{width:100%;padding:10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;font-size:13px;outline:none}.lbl{font-size:11px;font-weight:600;color:#6b7c75}</style>
+<title>Dashboard Operasional · Pro V18.0</title>
+<link rel="stylesheet" href="tailwind.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" media="print" onload="this.media='all'">
 </head>
 <body class="bg-[#f3f6f4] text-slate-800 pb-28 md:pb-10 min-h-screen">
 <div id="toast" class="hidden"></div>
 
-<!-- LAYAR LOGIN & DAFTAR (Sembunyi otomatis jika sesi login tersimpan) -->
+<!-- LAYAR LOGIN & DAFTAR -->
 <div id="auth" class="hidden fixed inset-0 z-[70] bg-emerald-900 flex items-center justify-center p-5 overflow-y-auto">
   <div class="bg-white rounded-3xl p-6 w-full max-w-sm space-y-4 shadow-2xl my-auto">
     <div class="text-center">
@@ -61,6 +51,7 @@ body.dark .divide-slate-100>*{border-color:#334155!important}body.dark svg text{
 </div>
 <script>
 try {
+  if (localStorage.getItem('darkMode') === '1') document.body.classList.add('dark');
   var _hasSess = Object.keys(localStorage).some(function(k) {
     return /^sb-.*-auth-token$/.test(k) && localStorage.getItem(k);
   });
@@ -74,7 +65,7 @@ try {
 <header class="bg-emerald-900 text-white px-5 pt-6 pb-24">
   <div class="max-w-xl md:max-w-4xl xl:max-w-6xl mx-auto"><div class="flex items-center justify-between gap-2">
     <div class="min-w-0">
-      <p class="text-[11px] text-emerald-300 font-semibold truncate" id="userBadge">Dashboard Operasional · Pro V17.0</p>
+      <p class="text-[11px] text-emerald-300 font-semibold truncate" id="userBadge">Dashboard Operasional · Pro V18.0</p>
       <h1 class="text-xl font-extrabold mt-0.5 truncate" id="sapaUser">Halo, Bli Gede 👋</h1>
       <div class="flex flex-wrap gap-x-3 gap-y-1 mt-1">
         <button onclick="bukaSet()" class="text-[10px] font-semibold text-emerald-300 underline">⚙️ Pengaturan</button>
@@ -105,23 +96,27 @@ try {
         <span class="lbl">Hasil narik bersih</span>
         <span class="flex gap-1.5"><span id="chip" class="text-[10px] font-bold px-2.5 py-0.5 rounded-full hidden"></span><span id="badge" class="text-[10px] font-bold bg-emerald-50 text-emerald-700 px-2.5 py-0.5 rounded-full">-</span></span>
       </div>
-      <h2 id="net" class="text-[32px] leading-tight font-extrabold text-emerald-700 mt-1">Menyinkronkan...</h2>
-      <p id="netSub" class="text-xs text-slate-500"></p>
+      <h2 id="net" class="text-[32px] leading-tight font-extrabold text-emerald-700 mt-1">Rp0</h2>
+      <p id="netSub" class="text-xs text-slate-500 min-h-[18px]">Memuat ringkasan...</p>
       <div class="mt-4">
-        <div class="flex justify-between text-[11px] font-semibold mb-1"><span id="tgtLbl">Target</span><span id="tgtPct"></span></div>
+        <div class="flex justify-between text-[11px] font-semibold mb-1"><span id="tgtLbl">Target bulanan</span><span id="tgtPct">0%</span></div>
         <div class="h-2.5 bg-slate-100 rounded-full overflow-hidden"><div id="tgtBar" class="h-full bg-emerald-500 rounded-full" style="width:0%"></div></div>
-        <div id="tgtInfo" class="grid grid-cols-3 gap-2 mt-3 text-center"></div>
+        <div id="tgtInfo" class="grid grid-cols-3 gap-2 mt-3 text-center min-h-[54px]">
+          <div class="bg-slate-50 rounded-xl py-2 px-1"><p class="text-[10px] text-slate-500 font-semibold leading-tight">Sisa target</p><p class="text-xs font-extrabold mt-0.5">-</p></div>
+          <div class="bg-slate-50 rounded-xl py-2 px-1"><p class="text-[10px] text-slate-500 font-semibold leading-tight">Minimal/hari</p><p class="text-xs font-extrabold mt-0.5">-</p></div>
+          <div class="bg-slate-50 rounded-xl py-2 px-1"><p class="text-[10px] text-slate-500 font-semibold leading-tight">Proyeksi</p><p class="text-xs font-extrabold mt-0.5">-</p></div>
+        </div>
         <p id="tgtNote" class="text-[10px] text-slate-400 mt-2 leading-snug"></p>
       </div>
     </div>
 
-    <div id="dompetBox" class="md:col-span-2 empty:hidden"></div>
+    <div id="dompetBox" class="md:col-span-2 min-h-[120px]"></div>
     <div id="gamifikasiBox" class="empty:hidden"></div>
     <div id="wawasanBox" class="empty:hidden"></div>
-    <div id="hariIni" class="card p-5"></div>
+    <div id="hariIni" class="card p-5 min-h-[156px]"></div>
     <div class="card p-4">
       <p class="lbl mb-2">⚡ Input cepat</p>
-      <div id="quick" class="flex gap-2 overflow-x-auto pb-1"></div>
+      <div id="quick" class="flex gap-2 overflow-x-auto pb-1 min-h-[36px]"></div>
       <div class="flex gap-1.5 mt-3">
         <select id="tripK" class="inp !w-24"><option>GrabCar</option><option>GoCar</option></select>
         <select id="tripM" class="inp !w-24"><option value="Bank">🏦 App/Bank</option><option value="Tunai">💵 Tunai</option></select>
@@ -131,12 +126,12 @@ try {
         <button onclick="trip(0)" class="py-2 px-3 rounded-xl bg-emerald-600 text-white text-xs font-bold">+ Trip</button>
         <button onclick="trip(1)" class="py-2 px-3 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-100 text-xs font-bold">+ Tip</button>
       </div>
-      <div id="timerBox" class="mt-3 pt-3 border-t border-slate-100"></div>
+      <div id="timerBox" class="mt-3 pt-3 border-t border-slate-100 min-h-[48px]"></div>
     </div>
     <div id="notif" class="space-y-2 empty:hidden md:col-span-2"></div>
-    <div id="kpi" class="grid grid-cols-2 md:grid-cols-4 gap-3 md:col-span-2"></div>
+    <div id="kpi" class="grid grid-cols-2 md:grid-cols-4 gap-3 md:col-span-2 min-h-[240px]"></div>
 
-    <div class="card p-5 md:col-span-2"><div class="flex justify-between items-center mb-2"><h3 id="chartTitle" class="font-bold text-sm">Hasil bersih</h3><span class="text-[10px] text-slate-400">rb = ribu · jt = juta</span></div><div id="chart"></div></div>
+    <div class="card p-5 md:col-span-2"><div class="flex justify-between items-center mb-2"><h3 id="chartTitle" class="font-bold text-sm">Hasil bersih</h3><span class="text-[10px] text-slate-400">rb = ribu · jt = juta</span></div><div id="chart" class="min-h-[120px]"></div></div>
 
     <div class="card p-5"><div class="flex justify-between items-center mb-2"><h3 class="font-bold text-sm">Aktivitas terbaru</h3><button onclick="tab('riwayat')" class="text-[11px] font-bold text-emerald-700">Lihat semua</button></div><div id="recent" class="divide-y divide-slate-100"></div></div>
 
@@ -236,10 +231,12 @@ try {
   </div>
 </div>
 
-<!-- MODUL JAVASCRIPT TERPISAH -->
-<script src="js/api.js?v=4"></script>
-<script src="js/calc.js?v=5"></script>
-<script src="js/ui.js?v=10"></script>
+<!-- MODUL JAVASCRIPT (DEFER AGAR ZERO RENDER-BLOCKING) -->
+<script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script defer src="config.js?v=5"></script>
+<script defer src="js/api.js?v=4"></script>
+<script defer src="js/calc.js?v=5"></script>
+<script defer src="js/ui.js?v=10"></script>
 
 <!-- VERCEL SPEED INSIGHTS -->
 <script>
