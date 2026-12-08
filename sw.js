@@ -1,4 +1,4 @@
-const CACHE_NAME = 'operasional-v18-2';
+const CACHE_NAME = 'operasional-v18-3';
 const CDN_HOSTS = ['cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
 self.addEventListener('install', event => {
