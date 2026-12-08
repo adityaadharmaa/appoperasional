@@ -1,10 +1,12 @@
 // ===== SINKRONISASI DATA PER BULAN, CACHE & NAVIGASI WAKTU =====
 const CACHE_KEY = 'dash_cache_v2';
+let PERIODE_SEQ = 0;
 
 function terapkanData(res) {
   DB = res;
   TARGET_MANUAL = (res.set && res.set.target) || 0;
   RR = null;
+  if (typeof resetDompetRpcCache === 'function') resetDompetRpcCache();
   if (Array.isArray(res.tx)) {
     res.tx.forEach(t => { TX_STORE[String(t.row)] = t; });
   }
@@ -12,6 +14,7 @@ function terapkanData(res) {
   $('auth').classList.add('hidden');
   pasangTahun();
 }
+
 
 function simpanCacheLokal(res) {
   if (!USER || !USER.id || !res || !res.ok) return;
@@ -71,6 +74,7 @@ function pasangTahun() {
 }
 
 async function gantiTahun() {
+  const seq = ++PERIODE_SEQ;
   TAHUN = +$('tahun').value;
   const sel = $('periode').value;
   if (DB) {
@@ -79,28 +83,34 @@ async function gantiTahun() {
         API.loadStats(TAHUN),
         API.ensurePeriod(TAHUN, sel, false)
       ]);
+      if (seq !== PERIODE_SEQ) return;
       if (st) DB.rpcStats = st;
       simpanCacheLokal(DB);
     } catch (e) {
-      toast('Gagal memuat tahun ' + TAHUN + ': ' + e.message, true);
+      if (seq === PERIODE_SEQ) toast('Gagal memuat tahun ' + TAHUN + ': ' + e.message, true);
     }
   }
+  if (seq !== PERIODE_SEQ) return;
   TX = ALL.filter(t => +t.d.slice(0, 4) === TAHUN);
   render();
 }
 
 async function gantiPeriode() {
+  const seq = ++PERIODE_SEQ;
   const sel = $('periode').value;
   if (DB) {
     try {
       await API.ensurePeriod(TAHUN, sel, false);
+      if (seq !== PERIODE_SEQ) return;
       simpanCacheLokal(DB);
     } catch (e) {
-      toast('Gagal memuat periode: ' + e.message, true);
+      if (seq === PERIODE_SEQ) toast('Gagal memuat periode: ' + e.message, true);
     }
   }
+  if (seq !== PERIODE_SEQ) return;
   render();
 }
+
 
 // ===== MODAL TRANSAKSI =====
 function ubahJenis(autoMet) {
@@ -337,9 +347,15 @@ $('periode').innerHTML = '<option value="ANNUAL">Total 1 Tahun</option>' + BULAN
 $('periode').value = BULAN[new Date().getMonth()];
 initDarkMode();
 
+const _savedTab = (() => {
+  try { return sessionStorage.getItem('dash_active_tab'); } catch (e) { return null; }
+})();
+if (_savedTab) tab(_savedTab);
+
 const _earlyCache = muatCacheLokal(null);
 if (_earlyCache) {
   terapkanData(_earlyCache);
+  if (_savedTab) tab(_savedTab);
 }
 
 if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js').catch(() => {}); }
