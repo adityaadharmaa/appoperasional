@@ -2,7 +2,20 @@
 function cicilanCard(sel) {
   const ann = sel === 'ANNUAL', J = ((DB.set && DB.set.jadwal) || []).map((x, i) => Object.assign({i:i}, x, {p:lunas(x) ? 1 : 0})), h = iso(new Date()), cur = String(new Date().getFullYear());
   if (!J.length) return sec('💳 Cicilan', '', '<p class="text-xs text-slate-400">Isi jadwal cicilan di ⚙️ Pengaturan (satu baris per cicilan).</p>');
+  const mDompet = hitungMultiDompet(ALL, true);
   const belum = J.filter(x => !x.p), sisaTot = belum.reduce((s, x) => s + x.a, 0), akhir = belum.slice().sort((a, b) => a.d.localeCompare(b.d)).pop();
+  const nextBill = belum.slice().sort((a, b) => a.d.localeCompare(b.d))[0];
+  const minNeed = nextBill ? nextBill.a : 0;
+  const bestWallet = mDompet.items.find(w => w.saldo >= minNeed && minNeed > 0) || mDompet.items[0];
+  const defWid = bestWallet ? bestWallet.id : walletPrimaryId();
+
+  const walletPickHtml = '<div class="flex flex-wrap items-center justify-between gap-2 bg-slate-50 px-3 py-2 rounded-xl mb-3 border border-slate-100">' +
+    '<span class="text-[11px] font-semibold text-slate-600">Bayar dari:</span>' +
+    '<select id="cicilanWallet" class="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-bold outline-none max-w-full">' +
+      mDompet.items.map(w => '<option value="' + esc(w.id) + '"' + (w.id === defWid ? ' selected' : '') + '>' + walletIcon(w.tipe) + ' ' + esc(w.n) + ' (' + rp(w.saldo) + ')</option>').join('') +
+    '</select>' +
+  '</div>';
+
   const foot = '<p class="text-[11px] text-slate-500 mt-3 pt-3 border-t border-slate-100">Sisa seluruh cicilan <b>' + rp(sisaTot) + '</b> (' + belum.length + ' cicilan)' + (akhir ? ' · perkiraan lunas ' + tgl(akhir.d) + ' ' + akhir.d.slice(0, 4) : ' · semua lunas 🎉') + '</p>';
   const tg = x => tgl(x.d) + (x.d.slice(0, 4) !== cur ? ' ' + x.d.slice(2, 4) : '');
   const baris = x => {
@@ -18,13 +31,38 @@ function cicilanCard(sel) {
   const ym = TAHUN + '-' + pad(BULAN.indexOf(sel) + 1), B = urut(J.filter(x => x.d.slice(0, 7) === ym)), terlewat = urut(J.filter(x => !x.p && x.d < h && x.d.slice(0, 7) !== ym));
   const tot = B.reduce((s, x) => s + x.a, 0), sdh = B.filter(x => x.p).reduce((s, x) => s + x.a, 0);
   return sec('💳 Cicilan ' + sel, B.length ? 'Total ' + rp(tot) + ' · sudah dibayar ' + rp(sdh) + ' · belum ' + rp(tot - sdh) : '',
+    walletPickHtml +
     (terlewat.length ? '<p class="text-[11px] font-bold text-rose-600 mb-1">Terlewat dari bulan sebelumnya</p><div class="space-y-1 mb-3">' + terlewat.map(baris).join('') + '</div>' : '') +
     (B.length ? '<div class="space-y-1">' + B.map(baris).join('') + '</div>' : '<p class="text-xs text-slate-400">Tidak ada cicilan di bulan ini.</p>') + foot);
 }
 
+let armPay = null;
 async function bayar(i, btn) {
+  const wid = $('cicilanWallet') ? $('cicilanWallet').value : walletPrimaryId();
+  const x = ((DB && DB.set && DB.set.jadwal) || [])[i];
+  const mDompet = hitungMultiDompet(ALL, true);
+  const wObj = mDompet.items.find(w => w.id === wid);
+
+  if (x && wObj && wObj.saldo < x.a && armPay !== (i + '|' + wid)) {
+    armPay = i + '|' + wid;
+    btn.textContent = 'Saldo kurang! Lanjut?';
+    btn.className = 'px-2.5 py-1 rounded-lg bg-amber-500 text-white text-[11px] font-bold';
+    toast('Saldo ' + wObj.n + ' (' + rp(wObj.saldo) + ') kurang dari ' + rp(x.a) + '. Tekan lagi untuk tetap bayar.', true);
+    setTimeout(() => {
+      if (armPay === (i + '|' + wid)) {
+        armPay = null;
+        if (btn) {
+          btn.textContent = 'Bayar';
+          btn.className = 'px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold';
+        }
+      }
+    }, 4000);
+    return;
+  }
+
+  armPay = null;
   btn.disabled = true;
-  try { const r = await API.bayar(i); if (!r.ok) throw new Error(r.error); toast('Cicilan dibayar dan dicatat ✅'); loadData(true, true); }
+  try { const r = await API.bayar(i, wid); if (!r.ok) throw new Error(r.error); toast('Cicilan dibayar via ' + (wObj ? wObj.n : wid) + ' ✅'); loadData(true, true); }
   catch (er) { toast('Gagal: ' + er.message, true); btn.disabled = false; }
 }
 
