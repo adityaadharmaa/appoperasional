@@ -1,4 +1,4 @@
-const CACHE_NAME = 'operasional-v18-3';
+const CACHE_NAME = 'operasional-v18-5';
 const CDN_HOSTS = ['cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
 self.addEventListener('install', event => {
@@ -19,7 +19,6 @@ self.addEventListener('fetch', event => {
 
   const url = new URL(req.url);
 
-  // Jangan pernah cache API Supabase, Vercel API/Speed Insights, atau Peta/GPS
   if (
     url.hostname.includes('supabase.co') ||
     url.hostname.includes('openstreetmap.org') ||
@@ -30,7 +29,6 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Stale-While-Revalidate untuk file aplikasi lokal & CDN (instan dari cache + update latar belakang)
   if (url.origin === self.location.origin || CDN_HOSTS.some(h => url.hostname.includes(h))) {
     event.respondWith(
       caches.match(req).then(cached => {
