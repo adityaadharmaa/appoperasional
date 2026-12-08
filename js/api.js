@@ -55,118 +55,53 @@ function setAuthMsg(msg, ok) {
 function togglePassVis() {
   const p = $('aPass'), show = p.type === 'password';
   p.type = show ? 'text' : 'password';
-  $('btnEye').textContent = show ? '🙈' : '👁️';
-}
-
-function cekConfig() {
-  const c = (window.APP_CONFIG && typeof window.APP_CONFIG === 'object') ? window.APP_CONFIG : {};
-  const url = (c.SUPABASE_URL || '').trim().replace(/\/+$/, '');
-  const key = (c.SUPABASE_ANON_KEY || '').trim();
-  if (!window.APP_CONFIG) return {ok:false, msg:'File config.js belum ditemukan di GitHub atau terjadi salah ketik sintaks di config.js.'};
-  if (!url || url.indexOf('https://') !== 0 || url.indexOf('xxxx') >= 0) return {ok:false, msg:'SUPABASE_URL di config.js belum valid.'};
-  if (!key || key.indexOf('TEMPEL_') === 0) return {ok:false, msg:'SUPABASE_ANON_KEY di config.js masih placeholder (belum diisi Publishable Key).'};
-  if (key.indexOf('sb_secret_') === 0) return {ok:false, msg:'Jangan pakai Secret Key (sb_secret_...). Ganti dengan Publishable Key (sb_publishable_...) di config.js.'};
-  return {ok:true, url:url, key:key};
-}
-
-function initSupabase() {
-  const cfg = cekConfig();
-  if (!cfg.ok) return null;
-  if (!sb) sb = window.supabase.createClient(cfg.url, cfg.key);
-  return sb;
-}
-
-function setAuthMode(m) {
-  authMode = m;
-  $('tabLogin').className = m === 'login' ? 'py-2 rounded-lg bg-white text-emerald-800 shadow-sm' : 'py-2 rounded-lg text-slate-500';
-  $('tabSignup').className = m === 'signup' ? 'py-2 rounded-lg bg-white text-emerald-800 shadow-sm' : 'py-2 rounded-lg text-slate-500';
-  $('btnAuth').textContent = m === 'login' ? 'Masuk ke Dashboard' : 'Daftar Akun Baru';
-  const cfg = cekConfig();
-  setAuthMsg(cfg.ok ? '' : cfg.msg, false);
-}
-
-async function prosesAuth(e) {
-  e.preventDefault();
-  const cfg = cekConfig();
-  if (!cfg.ok) {
-    setAuthMsg(cfg.msg, false);
-    toast(cfg.msg, true, true);
-    return;
-  }
-  const client = initSupabase();
-  const btn = $('btnAuth');
-  btn.disabled = true;
-  btn.textContent = 'Memproses...';
-  setAuthMsg('', false);
-  const email = $('aEmail').value.trim(), password = $('aPass').value;
-  const timeout = new Promise((_, no) => setTimeout(() => no(new Error('TIMEOUT_AUTH')), 20000));
-  try {
-    if (authMode === 'signup') {
-      const {data, error} = await Promise.race([client.auth.signUp({email, password}), timeout]);
-      if (error) throw error;
-      if (!data.session) {
-        const okMsg = 'Pendaftaran berhasil! Cek inbox email untuk verifikasi (atau ketuk Confirm user di Supabase), lalu ketuk Masuk.';
-        setAuthMsg(okMsg, true);
-        toast(okMsg, false, true);
-        setAuthMode('login');
-      } else {
-        USER = data.user;
-        await loadData();
-      }
-    } else {
-      const {data, error} = await Promise.race([client.auth.signInWithPassword({email, password}), timeout]);
-      if (error) throw error;
-      USER = data.user;
-      await loadData();
-    }
-  } catch (err) {
-    let msg = err.message || 'Gagal autentikasi.';
-    if (msg === 'TIMEOUT_AUTH' || /failed to fetch|networkerror|load failed/i.test(msg)) {
-      msg = 'Koneksi ke server Supabase lambat atau terputus. Periksa jaringan internet HP Anda lalu coba lagi.';
-    } else if (/invalid login credentials/i.test(msg)) {
-      msg = 'Email atau password salah! Tekan ikon 👁️ di kolom password untuk mengecek (waspada autofill sandi lama atau huruf pertama otomatis kapital).';
-    } else if (/email not confirmed/i.test(msg)) {
-      msg = 'Email belum diverifikasi! Buka Supabase > Authentication > Users > ketuk titik tiga di kanan email Anda > Confirm user.';
-    } else if (/user already registered/i.test(msg)) {
-      msg = 'Email ini sudah terdaftar. Silakan pindah ke tab "Masuk" di atas lalu login.';
-    } else if (/rate limit|too many requests/i.test(msg)) {
-      msg = 'Terlalu banyak percobaan masuk. Tunggu 1–2 menit lalu coba kembali.';
-    } else if (/invalid api key/i.test(msg)) {
-      msg = 'Invalid API Key: pastikan URL dan Publishable Key di config.js berasal dari proyek Supabase yang sama.';
-    }
-    setAuthMsg(msg, false);
-    toast(msg, true, true);
-  }
-  btn.disabled = false;
-  btn.textContent = authMode === 'login' ? 'Masuk ke Dashboard' : 'Daftar Akun Baru';
-}
-
-async function keluar() {
-  if (sb) await sb.auth.signOut();
-  DB = null; USER = null; ALL = []; TX = [];
-  $('auth').classList.remove('hidden');
-}
-
-// ===== DAFTAR TUJUAN TABUNGAN DINAMIS =====
-const DEFAULT_GOALS = [
-  {n:'Dana Darurat', t:0, d:''},
-  {n:'Uang Sekolah Anak', t:0, d:''},
-  {n:'Detailing Mobil', t:TARGET_DETAILING, d:''}
-];
-
-function getGoalList() {
-  const g = (DB && DB.set && DB.set.goals) || {};
-  if (Array.isArray(g.list) && g.list.length) return g.list;
-  const legacyKeys = ['Dana Darurat','Uang Sekolah Anak','Detailing Mobil'];
-  const hasLegacy = legacyKeys.some(k => g[k] && (g[k].t > 0 || g[k].d));
-  if (hasLegacy) {
-    return legacyKeys.map(k => ({n:k, t:+(g[k] && g[k].t) || 0, d:(g[k] && g[k].d) || ''}));
-  }
-  return DEFAULT_GOALS.map(x => Object.assign({}, x));
-}
-
-// ===== OPERASI CRUD SUPABASE =====
+// ===== OPERASI CRUD SUPABASE (LAZY PER BULAN) =====
 const SET_DEFAULT = {nama:'Bli Gede', bills:[], budgets:{}, energi:{}, email:'', target:0, goals:{list:DEFAULT_GOALS}, jadwal:[]};
+let TX_STORE = {};
+let LOADED_YM = new Set();
+
+function resetTxCache() {
+  TX_STORE = {};
+  LOADED_YM = new Set();
+}
+
+function mapTxRow(r) {
+  const dStr = String(r.tanggal).slice(0, 10);
+  const c = r.created_at ? new Date(r.created_at) : null;
+  return {
+    row: r.id,
+    d: dStr,
+    k: r.kategori || 'Pribadi',
+    j: r.jenis || 'Pengeluaran Lainnya',
+    ket: r.keterangan || '',
+    n: Number(r.nominal) || 0,
+    h: c && iso(c) === dStr ? c.getHours() : -1
+  };
+}
+
+function syncAllFromStore() {
+  ALL = Object.keys(TX_STORE)
+    .map(k => TX_STORE[k])
+    .sort((a, b) => b.d.localeCompare(a.d) || String(b.row).localeCompare(String(a.row), undefined, {numeric:true}));
+  TX = ALL.filter(t => +t.d.slice(0, 4) === TAHUN);
+}
+
+function daftarYmDibutuhkan(tahun, sel) {
+  const need = new Set();
+  const now = new Date();
+  need.add(now.getFullYear() + '-' + pad(now.getMonth() + 1));
+
+  if (sel === 'ANNUAL') {
+    for (let m = 1; m <= 12; m++) need.add(tahun + '-' + pad(m));
+  } else {
+    const idx = Math.max(0, BULAN.indexOf(sel));
+    need.add(tahun + '-' + pad(idx + 1));
+    const prevY = idx === 0 ? tahun - 1 : tahun;
+    const prevM = idx === 0 ? 12 : idx;
+    need.add(prevY + '-' + pad(prevM));
+  }
+  return Array.from(need).sort();
+}
 
 function baris_(f) {
   const n = Number(f.nominal);
@@ -184,7 +119,82 @@ const API = {
     } catch (e) {}
     return null;
   },
-  async load() {
+  async fetchRange(startDate, endDate) {
+    let semua = [], off = 0;
+    for (;;) {
+      const {data, error} = await sb.from('transactions')
+        .select('*')
+        .gte('tanggal', startDate)
+        .lte('tanggal', endDate)
+        .order('tanggal', {ascending:false})
+        .order('id', {ascending:false})
+        .range(off, off + 999);
+      if (error) throw error;
+      semua = semua.concat(data || []);
+      if (!data || data.length < 1000) break;
+      off += 1000;
+    }
+    return semua.filter(r => r.tanggal).map(mapTxRow);
+  },
+  async ensurePeriod(tahun, sel, forceReset) {
+    const client = initSupabase();
+    if (!client) throw new Error('Konfigurasi config.js belum diisi.');
+    if (forceReset) resetTxCache();
+
+    const needed = daftarYmDibutuhkan(tahun, sel);
+    const missing = needed.filter(ym => !LOADED_YM.has(ym));
+    if (!missing.length) {
+      syncAllFromStore();
+      return;
+    }
+
+    // Kelompokkan bulan yang berurutan menjadi satu rentang kueri agar hemat request
+    const ranges = [];
+    for (const ym of missing) {
+      const [yy, mm] = ym.split('-').map(Number);
+      const lastD = new Date(yy, mm, 0).getDate();
+      const s = ym + '-01';
+      const e = ym + '-' + pad(lastD);
+      const prev = ranges[ranges.length - 1];
+      if (prev && prev.nextYm === ym) {
+        prev.end = e;
+        prev.yms.push(ym);
+        prev.nextYm = (mm === 12 ? (yy + 1) + '-01' : yy + '-' + pad(mm + 1));
+      } else {
+        ranges.push({
+          start: s,
+          end: e,
+          yms: [ym],
+          nextYm: (mm === 12 ? (yy + 1) + '-01' : yy + '-' + pad(mm + 1))
+        });
+      }
+    }
+
+    const hasil = await Promise.all(ranges.map(rg => this.fetchRange(rg.start, rg.end)));
+    hasil.forEach((rows, idx) => {
+      rows.forEach(t => { TX_STORE[String(t.row)] = t; });
+      ranges[idx].yms.forEach(ym => LOADED_YM.add(ym));
+    });
+    syncAllFromStore();
+  },
+  async loadAllForExport() {
+    const client = initSupabase();
+    if (!client) throw new Error('Konfigurasi config.js belum diisi.');
+    let semua = [], off = 0;
+    for (;;) {
+      const {data, error} = await client.from('transactions')
+        .select('*')
+        .order('tanggal', {ascending:false})
+        .order('id', {ascending:false})
+        .range(off, off + 999);
+      if (error) throw error;
+      semua = semua.concat(data || []);
+      if (!data || data.length < 1000) break;
+      off += 1000;
+    }
+    return semua.filter(r => r.tanggal).map(mapTxRow);
+  },
+  async load(selPeriode, forceReset) {
     const client = initSupabase();
     if (!client) throw new Error('Konfigurasi config.js belum diisi.');
     if (!USER) {
@@ -192,29 +202,19 @@ const API = {
       if (!session) throw new Error('Sesi berakhir, silakan masuk kembali.');
       USER = session.user;
     }
+    const sel = selPeriode || ($('periode') ? $('periode').value : BULAN[new Date().getMonth()]);
+    if (forceReset) resetTxCache();
+
     const [rpcStats, setRes] = await Promise.all([
       this.loadStats(TAHUN),
-      client.from('user_settings').select('settings,timer').eq('user_id', USER.id).maybeSingle()
+      client.from('user_settings').select('settings,timer').eq('user_id', USER.id).maybeSingle(),
+      this.ensurePeriod(TAHUN, sel, false)
     ]);
-
-    let semua = [], off = 0;
-    for (;;) {
-      const {data, error} = await client.from('transactions').select('*').order('tanggal', {ascending:false}).order('id', {ascending:false}).range(off, off + 999);
-      if (error) throw error;
-      semua = semua.concat(data || []);
-      if (!data || data.length < 1000) break;
-      off += 1000;
-    }
-    const tx = semua.filter(r => r.tanggal).map(r => {
-      const dStr = String(r.tanggal).slice(0, 10);
-      const c = r.created_at ? new Date(r.created_at) : null;
-      return {row:r.id, d:dStr, k:r.kategori || 'Pribadi', j:r.jenis || 'Pengeluaran Lainnya', ket:r.keterangan || '', n:Number(r.nominal) || 0, h:c && iso(c) === dStr ? c.getHours() : -1};
-    });
 
     const warnSet = !!setRes.error;
     const st = setRes.data || null;
     const set = Object.assign({}, SET_DEFAULT, (st && st.settings) || {});
-    return {ok:true, tx:tx, sewa:{}, set:set, timer:st ? Number(st.timer || 0) : 0, warnSet:warnSet, rpcStats:rpcStats};
+    return {ok:true, tx:ALL, sewa:{}, set:set, timer:st ? Number(st.timer || 0) : 0, warnSet:warnSet, rpcStats:rpcStats};
   },
   async add(f) {
     const {error} = await sb.from('transactions').insert([baris_(f)]);
