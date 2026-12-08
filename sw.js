@@ -1,4 +1,4 @@
-const CACHE_NAME = 'operasional-v18-6';
+const CACHE_NAME = 'appoperasional-v19-fix-saldo';
 const CDN_HOSTS = ['cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
 self.addEventListener('install', event => {
