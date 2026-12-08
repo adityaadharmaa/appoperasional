@@ -149,35 +149,50 @@ function hitungMultiDompet(list, includeAwal) {
     };
   });
 
-  list.forEach(t => {
-    const j = t.j || '', n = Number(t.n) || 0;
-    if (j === 'Jarak (KM)' || j === 'Jam On-Bid' || n === 0) return;
+  // Jika menghitung Saldo Aktif lintas tahun dan tersedia hasil agregasi server SQL
+  if (includeAwal && DB && DB.rpcStats && DB.rpcStats.wallet_flows) {
+    const flows = DB.rpcStats.wallet_flows;
+    Object.keys(flows).forEach(rawId => {
+      const wid = resolveWalletId(rawId);
+      const target = map[wid] || map[walletPrimaryId()];
+      if (!target) return;
+      const msk = Number(flows[rawId] && flows[rawId].masuk) || 0;
+      const klr = Number(flows[rawId] && flows[rawId].keluar) || 0;
+      target.masuk += msk;
+      target.keluar += klr;
+      target.saldo += (msk - klr);
+    });
+  } else {
+    list.forEach(t => {
+      const j = t.j || '', n = Number(t.n) || 0;
+      if (j === 'Jarak (KM)' || j === 'Jam On-Bid' || n === 0) return;
 
-    const tf = parseTransferWallet(t);
-    if (tf) {
-      if (map[tf.from]) { map[tf.from].keluar += n; map[tf.from].saldo -= n; }
-      if (map[tf.to]) { map[tf.to].masuk += n; map[tf.to].saldo += n; }
-      return;
-    }
+      const tf = parseTransferWallet(t);
+      if (tf) {
+        if (map[tf.from]) { map[tf.from].keluar += n; map[tf.from].saldo -= n; }
+        if (map[tf.to]) { map[tf.to].masuk += n; map[tf.to].saldo += n; }
+        return;
+      }
 
-    const wid = walletDari(t);
-    const target = map[wid] || map[walletPrimaryId()];
-    if (!target) return;
+      const wid = walletDari(t);
+      const target = map[wid] || map[walletPrimaryId()];
+      if (!target) return;
 
-    let dir = 0;
-    if (j.indexOf('Setor ') === 0) dir = -1;
-    else if (j.indexOf('Tarik ') === 0) dir = 1;
-    else if (jenisTx(t) === 'masuk') dir = 1;
-    else if (jenisTx(t) === 'keluar') dir = -1;
+      let dir = 0;
+      if (j.indexOf('Setor ') === 0) dir = -1;
+      else if (j.indexOf('Tarik ') === 0) dir = 1;
+      else if (jenisTx(t) === 'masuk') dir = 1;
+      else if (jenisTx(t) === 'keluar') dir = -1;
 
-    if (dir > 0) {
-      target.masuk += n;
-      target.saldo += n;
-    } else if (dir < 0) {
-      target.keluar += n;
-      target.saldo -= n;
-    }
-  });
+      if (dir > 0) {
+        target.masuk += n;
+        target.saldo += n;
+      } else if (dir < 0) {
+        target.keluar += n;
+        target.saldo -= n;
+      }
+    });
+  }
 
   const items = ws.map(w => map[w.id]);
   const totalBank = items.filter(x => x.tipe === 'bank').reduce((s, x) => s + x.saldo, 0);
