@@ -59,6 +59,12 @@ try {
 } catch (e) {
   document.getElementById('auth').classList.remove('hidden');
 }
+window.addEventListener('error', function(ev) {
+  var sub = document.getElementById('netSub');
+  if (sub && sub.textContent.indexOf('Memuat') === 0) {
+    sub.innerHTML = '<span class="text-rose-600 font-bold">⚠️ Error skrip: ' + (ev.message || 'Gagal memuat JS') + ' (' + (ev.filename ? ev.filename.split('/').pop() : '') + ':' + (ev.lineno || '') + ')</span>';
+  }
+});
 </script>
 
 <!-- HEADER UTAMA -->
