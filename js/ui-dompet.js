@@ -50,7 +50,6 @@ let DOMPET_ADJUST_ID = null;
 
 let WALLET_RPC_CACHE = null;
 let WALLET_RPC_LOADING = false;
-let WALLET_RPC_UNAVAILABLE = false;
 let DOMPET_RPC_SEQ = 0;
 
 function resetDompetRpcCache() {
@@ -69,10 +68,10 @@ function normalisasiWalletRPC(rows) {
   const items = ws.map(w => {
     const r = map[w.id];
     const awal = Number((r && (r.awal ?? r.saldo_awal ?? r.adjustment)) ?? w.awal ?? 0);
-    const masuk = Number((r && (r.masuk ?? r.total_masuk)) ?? 0);
-    const keluar = Number((r && (r.keluar ?? r.total_keluar)) ?? 0);
-    const saldo = (r && (r.saldo ?? r.saldo_akhir ?? r.balance) != null)
-      ? Number(r.saldo ?? r.saldo_akhir ?? r.balance)
+    const masuk = Number((r && (r.masuk ?? r.total_in ?? r.total_masuk)) ?? 0);
+    const keluar = Number((r && (r.keluar ?? r.total_out ?? r.total_keluar)) ?? 0);
+    const saldo = (r && (r.saldo ?? r.balance ?? r.saldo_akhir) != null)
+      ? Number(r.saldo ?? r.balance ?? r.saldo_akhir)
       : (awal + masuk - keluar);
     return {
       id: w.id,
@@ -102,19 +101,16 @@ function normalisasiWalletRPC(rows) {
 }
 
 async function muatSaldoDompetRPC(force) {
-  if (WALLET_RPC_UNAVAILABLE && !force) return;
-  if (WALLET_RPC_LOADING && !force) return;
-  if (typeof sb === 'undefined' || !sb || !USER || !USER.id) return;
+  if (WALLET_RPC_LOADING && !force) return WALLET_RPC_CACHE;
+  if (typeof sb === 'undefined' || !sb || !USER || !USER.id) return WALLET_RPC_CACHE;
 
   const seq = ++DOMPET_RPC_SEQ;
   WALLET_RPC_LOADING = true;
   try {
     const { data, error } = await sb.rpc('get_wallet_balances');
-    if (seq !== DOMPET_RPC_SEQ) return;
-    if (error) {
-      WALLET_RPC_UNAVAILABLE = true;
-      return;
-    }
+    if (seq !== DOMPET_RPC_SEQ) return WALLET_RPC_CACHE;
+    if (error) return WALLET_RPC_CACHE;
+
     const parsed = normalisasiWalletRPC(data);
     if (parsed) {
       WALLET_RPC_CACHE = parsed;
@@ -124,12 +120,14 @@ async function muatSaldoDompetRPC(force) {
       if (DB && CUR_TAB === 'dompet') {
         renderDompetTab();
       }
+      return parsed;
     }
   } catch (e) {
-    // Fallback otomatis ke perhitungan lokal jika RPC belum tersedia
+    // Abaikan error sementara dan pertahankan cache terakhir
   } finally {
     if (seq === DOMPET_RPC_SEQ) WALLET_RPC_LOADING = false;
   }
+  return WALLET_RPC_CACHE;
 }
 
 function getDompetRingkasan(sel) {
@@ -137,7 +135,8 @@ function getDompetRingkasan(sel) {
   if (DOMPET_SCOPE === 'all') {
     if (WALLET_RPC_CACHE) return WALLET_RPC_CACHE;
     muatSaldoDompetRPC(false);
-    return hitungMultiDompet(ALL, true);
+    // Jika RPC belum selesai dimuat pertama kali, tampilkan saldo awal (bukan sebagian bulan di ALL)
+    return hitungMultiDompet([], true);
   }
   const list = TX.filter(t => ann || bulanDari(t) === sel);
   return hitungMultiDompet(list, false);
@@ -155,6 +154,7 @@ function setDompetScope(sc) {
 function dompetCard(sel) {
   const ann = sel === 'ANNUAL';
   const m = getDompetRingkasan(sel);
+  const rpcReady = DOMPET_SCOPE !== 'all' || !!WALLET_RPC_CACHE;
 
   const now = new Date();
   const ymNow = now.getFullYear() + '-' + pad(now.getMonth() + 1);
@@ -164,7 +164,7 @@ function dompetCard(sel) {
 
   const nonTunai = m.totalBank + m.totalEwallet;
   let infoCicilan = '';
-  if (sisaCicilanBln > 0 && DOMPET_SCOPE === 'all') {
+  if (rpcReady && sisaCicilanBln > 0 && DOMPET_SCOPE === 'all') {
     const kurang = sisaCicilanBln - nonTunai;
     if (kurang > 0) {
       infoCicilan = '<div class="mt-2.5 px-3 py-2 rounded-xl bg-amber-50 text-amber-800 text-[11px] font-semibold flex justify-between items-center gap-2">' +
@@ -184,7 +184,7 @@ function dompetCard(sel) {
         : 'bg-sky-50/70 border-sky-100 text-sky-900';
     return '<button type="button" onclick="tab(\'dompet\')" class="shrink-0 text-left rounded-2xl border px-3 py-2.5 min-w-[126px] ' + bg + '">' +
       '<p class="text-[10px] font-bold opacity-85 truncate">' + walletIcon(w.tipe) + ' ' + esc(w.n) + '</p>' +
-      '<p class="text-sm font-extrabold mt-0.5 ' + (w.saldo < 0 ? 'text-rose-600' : '') + '">' + rp(w.saldo) + '</p>' +
+      '<p class="text-sm font-extrabold mt-0.5 ' + (rpcReady && w.saldo < 0 ? 'text-rose-600' : '') + '">' + (rpcReady ? rp(w.saldo) : '...') + '</p>' +
     '</button>';
   }).join('');
 
@@ -192,7 +192,7 @@ function dompetCard(sel) {
     '<div class="flex justify-between items-center gap-2 mb-2.5">' +
       '<div>' +
         '<h3 class="font-bold text-xs">👛 Saldo Rekening Bank, E-Wallet & Tunai</h3>' +
-        '<p class="text-[10px] text-slate-400">Total gabungan: <b class="text-slate-700">' + rp(m.totalSemua) + '</b> · ' + (DOMPET_SCOPE === 'all' ? 'Saldo aktif' : (ann ? 'Arus ' + TAHUN : 'Arus ' + sel)) + '</p>' +
+        '<p class="text-[10px] text-slate-400">Total gabungan: <b class="text-slate-700">' + (rpcReady ? rp(m.totalSemua) : 'Menyinkronkan...') + '</b> · ' + (DOMPET_SCOPE === 'all' ? 'Saldo aktif' : (ann ? 'Arus ' + TAHUN : 'Arus ' + sel)) + '</p>' +
       '</div>' +
       '<div class="flex items-center gap-1.5">' +
         '<div class="flex bg-slate-100 p-0.5 rounded-lg text-[10px] font-bold">' +
@@ -247,7 +247,6 @@ async function prosesTransferAntarDompet(e) {
       nominal: nom
     });
     if (!r.ok) throw new Error(r.error);
-    resetDompetRpcCache();
     toast('Transfer ' + rp(nom) + ' tersimpan ✅');
     loadData(true, true);
   } catch (er) {
@@ -296,8 +295,8 @@ async function simpanFormDompet(e) {
     if (!r.ok) throw new Error(r.error);
     if (DB && DB.set) DB.set.wallets = ws;
     DOMPET_EDIT_IDX = null;
-    resetDompetRpcCache();
     isiDropdownDompetCepat();
+    await muatSaldoDompetRPC(true);
     toast('Dompet "' + nama + '" tersimpan ✅');
     render();
   } catch (er) {
@@ -316,8 +315,8 @@ async function hapusDompet(idx) {
     if (!r.ok) throw new Error(r.error);
     if (DB && DB.set) DB.set.wallets = ws;
     DOMPET_EDIT_IDX = null;
-    resetDompetRpcCache();
     isiDropdownDompetCepat();
+    await muatSaldoDompetRPC(true);
     toast('Dompet "' + target.n + '" dihapus');
     render();
   } catch (er) {
@@ -326,9 +325,12 @@ async function hapusDompet(idx) {
 }
 
 // ===== KALIBRASI / SESUAIKAN SALDO AKTIF =====
-function bukaSesuaikanDompet(wid) {
+async function bukaSesuaikanDompet(wid) {
   DOMPET_ADJUST_ID = wid;
-  if (wid !== null) DOMPET_EDIT_IDX = null;
+  if (wid !== null) {
+    DOMPET_EDIT_IDX = null;
+    if (!WALLET_RPC_CACHE) await muatSaldoDompetRPC(true);
+  }
   renderTabContent('dompet');
 }
 
@@ -361,8 +363,6 @@ async function simpanSesuaikanDompet(e) {
   }
   const wid = DOMPET_ADJUST_ID;
   const targetSaldo = Number(inp.value);
-  const curSaldo = Number(inp.dataset.cur || 0);
-  const selisih = targetSaldo - curSaldo;
 
   const ws = getWallets();
   const idx = ws.findIndex(w => w.id === wid);
@@ -372,27 +372,42 @@ async function simpanSesuaikanDompet(e) {
   if (btn) { btn.disabled = true; btn.textContent = 'Menyimpan...'; }
 
   try {
-    const newAwal = (Number(ws[idx].awal) || 0) + selisih;
-    ws[idx] = Object.assign({}, ws[idx], { awal: newAwal });
+    // Pastikan cache saldo lintas bulan terbaru tersedia agar tidak salah selisih
+    const rpcLatest = WALLET_RPC_CACHE || await muatSaldoDompetRPC(true);
+    const rpcItem = rpcLatest && rpcLatest.items.find(x => x.id === wid);
+    const curSaldo = rpcItem ? rpcItem.saldo : Number(inp.dataset.cur || 0);
+    const selisih = targetSaldo - curSaldo;
 
-    const r = await API.set({ wallets: ws });
-    if (!r.ok) throw new Error(r.error);
-    if (DB && DB.set) DB.set.wallets = ws;
-
+    let rpcAdjusted = false;
     if (typeof sb !== 'undefined' && sb && USER && USER.id) {
-      try {
-        await sb.rpc('adjust_wallet_balance', {
-          p_wallet_id: wid,
-          p_target_balance: targetSaldo
-        });
-      } catch (rpcErr) {}
+      const { error: rpcErr } = await sb.rpc('adjust_wallet_balance', {
+        p_wallet_id: wid,
+        p_target_balance: targetSaldo
+      });
+      if (!rpcErr) rpcAdjusted = true;
+    }
+
+    if (rpcAdjusted) {
+      // Sinkronkan DB.set.wallets dari server/RPC tanpa menggandakan selisih
+      const freshRpc = await muatSaldoDompetRPC(true);
+      const freshItem = freshRpc && freshRpc.items.find(x => x.id === wid);
+      if (freshItem) {
+        ws[idx] = Object.assign({}, ws[idx], { awal: freshItem.awal });
+        if (DB && DB.set) DB.set.wallets = ws;
+      }
+    } else {
+      // Fallback jika fungsi RPC adjust_wallet_balance belum tersedia di database
+      const newAwal = (Number(ws[idx].awal) || 0) + selisih;
+      ws[idx] = Object.assign({}, ws[idx], { awal: newAwal });
+      const r = await API.set({ wallets: ws });
+      if (!r.ok) throw new Error(r.error);
+      if (DB && DB.set) DB.set.wallets = ws;
+      await muatSaldoDompetRPC(true);
     }
 
     DOMPET_ADJUST_ID = null;
-    resetDompetRpcCache();
     toast('Saldo ' + ws[idx].n + ' disesuaikan ke ' + rp(targetSaldo) + ' ✅');
     render();
-    muatSaldoDompetRPC(true);
   } catch (er) {
     toast('Gagal menyesuaikan saldo: ' + er.message, true);
   } finally {
@@ -483,7 +498,7 @@ function renderDompetTab() {
   const ws = getWallets();
   let adjustCardHtml = '';
   if (DOMPET_ADJUST_ID !== null) {
-    const aktifAll = WALLET_RPC_CACHE || hitungMultiDompet(ALL, true);
+    const aktifAll = WALLET_RPC_CACHE || m;
     const targetItem = aktifAll.items.find(x => x.id === DOMPET_ADJUST_ID) || m.items.find(x => x.id === DOMPET_ADJUST_ID);
     if (targetItem) {
       adjustCardHtml =
