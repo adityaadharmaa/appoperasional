@@ -1,5 +1,5 @@
-const CACHE_NAME = 'operasional-v17-2';
-const CDN_HOSTS = ['cdn.tailwindcss.com', 'cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
+const CACHE_NAME = 'operasional-v18-2';
+const CDN_HOSTS = ['cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
 self.addEventListener('install', event => {
   self.skipWaiting();
@@ -30,8 +30,8 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Cache-First untuk CDN berat (Tailwind, Supabase JS, Google Fonts)
-  if (CDN_HOSTS.some(h => url.hostname.includes(h))) {
+  // Stale-While-Revalidate untuk file aplikasi lokal & CDN (instan dari cache + update latar belakang)
+  if (url.origin === self.location.origin || CDN_HOSTS.some(h => url.hostname.includes(h))) {
     event.respondWith(
       caches.match(req).then(cached => {
         const fetchPromise = fetch(req).then(res => {
@@ -43,20 +43,6 @@ self.addEventListener('fetch', event => {
         }).catch(() => cached);
         return cached || fetchPromise;
       })
-    );
-    return;
-  }
-
-  // Network-First dengan fallback cache untuk file aplikasi (index.html, js/*.js)
-  if (url.origin === self.location.origin) {
-    event.respondWith(
-      fetch(req).then(res => {
-        if (res && res.status === 200) {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then(c => c.put(req, copy));
-        }
-        return res;
-      }).catch(() => caches.match(req))
     );
   }
 });
