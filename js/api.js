@@ -55,6 +55,107 @@ function setAuthMsg(msg, ok) {
 function togglePassVis() {
   const p = $('aPass'), show = p.type === 'password';
   p.type = show ? 'text' : 'password';
+  if ($('btnEye')) $('btnEye').textContent = show ? '🙈' : '👁️';
+}
+
+function setAuthMode(m) {
+  authMode = m === 'signup' ? 'signup' : 'login';
+  const isLogin = authMode === 'login';
+  if ($('tabLogin')) $('tabLogin').className = 'py-2 rounded-lg ' + (isLogin ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-500');
+  if ($('tabSignup')) $('tabSignup').className = 'py-2 rounded-lg ' + (!isLogin ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-500');
+  if ($('btnAuth')) $('btnAuth').textContent = isLogin ? 'Masuk ke Dashboard' : 'Daftar Akun Baru';
+  setAuthMsg('');
+}
+
+function cekConfig() {
+  const cfg = window.APP_CONFIG || {};
+  const url = String(cfg.SUPABASE_URL || '').trim();
+  const key = String(cfg.SUPABASE_ANON_KEY || '').trim();
+  if (!url || !key || key.indexOf('TEMPEL_') >= 0) {
+    return { ok: false, msg: 'Konfigurasi config.js belum diisi dengan URL & Anon Key Supabase Anda.' };
+  }
+  return { ok: true, url: url, key: key };
+}
+
+function initSupabase() {
+  if (sb) return sb;
+  const cfg = cekConfig();
+  if (!cfg.ok) return null;
+  if (!window.supabase || !window.supabase.createClient) {
+    throw new Error('Library Supabase gagal dimuat. Periksa koneksi internet Anda.');
+  }
+  sb = window.supabase.createClient(cfg.url, cfg.key);
+  return sb;
+}
+
+async function prosesAuth(e) {
+  e.preventDefault();
+  setAuthMsg('');
+  const client = initSupabase();
+  if (!client) {
+    setAuthMsg(cekConfig().msg, false);
+    return;
+  }
+  const email = ($('aEmail').value || '').trim();
+  const password = $('aPass').value || '';
+  const btn = $('btnAuth');
+  btn.disabled = true;
+  btn.textContent = authMode === 'login' ? 'Memeriksa akun...' : 'Mendaftarkan...';
+  try {
+    if (authMode === 'signup') {
+      const { data, error } = await client.auth.signUp({ email: email, password: password });
+      if (error) throw error;
+      if (!data.session) {
+        setAuthMsg('Pendaftaran berhasil! Silakan cek inbox/spam email Anda untuk konfirmasi, lalu masuk.', true);
+        setAuthMode('login');
+        btn.disabled = false;
+        return;
+      }
+      USER = data.user;
+    } else {
+      const { data, error } = await client.auth.signInWithPassword({ email: email, password: password });
+      if (error) throw error;
+      USER = data.user;
+    }
+    $('auth').classList.add('hidden');
+    await loadData(false, true);
+  } catch (err) {
+    setAuthMsg(err.message || 'Gagal masuk ke akun.', false);
+  }
+  btn.disabled = false;
+  btn.textContent = authMode === 'login' ? 'Masuk ke Dashboard' : 'Daftar Akun Baru';
+}
+
+async function keluar() {
+  try {
+    if (sb) await sb.auth.signOut();
+  } catch (e) {}
+  USER = null;
+  DB = null;
+  resetTxCache();
+  try {
+    localStorage.removeItem('dash_cache_v2');
+    localStorage.removeItem('dash_cache_v1');
+  } catch (e) {}
+  if ($('aPass')) $('aPass').value = '';
+  setAuthMsg('');
+  $('auth').classList.remove('hidden');
+  toast('Anda telah keluar.');
+}
+
+// ===== TUJUAN TABUNGAN BAWAAN =====
+const DEFAULT_GOALS = [
+  { n: 'Dana Darurat', t: 5000000, d: '' },
+  { n: 'Servis & Pajak Mobil', t: 3000000, d: '' }
+];
+
+function getGoalList() {
+  const g = DB && DB.set && DB.set.goals;
+  if (g && Array.isArray(g.list)) return g.list;
+  if (Array.isArray(g)) return g;
+  return DEFAULT_GOALS.slice();
+}
+
 // ===== OPERASI CRUD SUPABASE (LAZY PER BULAN) =====
 const SET_DEFAULT = {nama:'Bli Gede', bills:[], budgets:{}, energi:{}, email:'', target:0, goals:{list:DEFAULT_GOALS}, jadwal:[]};
 let TX_STORE = {};
