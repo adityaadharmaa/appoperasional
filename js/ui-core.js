@@ -236,8 +236,11 @@ function renderTx() {
 }
 
 function tab(n) {
+  const validTabs = ['beranda','riwayat','dompet','tour','cicilan','analisis'];
+  if (validTabs.indexOf(n) < 0) n = 'beranda';
   CUR_TAB = n;
-  ['beranda','riwayat','dompet','tour','cicilan','analisis'].forEach(t => {
+  try { sessionStorage.setItem('dash_active_tab', n); } catch (e) {}
+  validTabs.forEach(t => {
     $('tab-' + t).classList.toggle('hidden', t !== n);
     $('nav-' + t).className = 'flex-1 flex flex-col items-center text-[9.5px] ' + (t === n ? 'text-emerald-700 font-bold' : 'text-slate-400 font-semibold');
     $('tnav-' + t).className = 'px-3.5 py-2 rounded-xl text-xs font-bold ' + (t === n ? 'bg-white text-emerald-800' : 'text-emerald-100 hover:bg-emerald-800');
@@ -245,6 +248,7 @@ function tab(n) {
   if (TAB_DIRTY[n]) renderTabContent(n);
   window.scrollTo(0, 0);
 }
+
 
 // ===== NOTIFIKASI, PERBANDINGAN, INPUT CEPAT & TIMER =====
 function tagihanList() {
