@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<title>Dashboard Operasional · Pro V18.2</title>
+<title>Dashboard Operasional · Pro V18.3</title>
 <link rel="stylesheet" href="tailwind.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=optional">
 </head>
@@ -71,16 +71,16 @@ window.addEventListener('error', function(ev) {
 <header class="bg-emerald-900 text-white px-5 pt-6 pb-24">
   <div class="max-w-xl md:max-w-4xl xl:max-w-6xl mx-auto"><div class="flex items-center justify-between gap-2">
     <div class="min-w-0">
-      <p class="text-[11px] text-emerald-300 font-semibold truncate" id="userBadge">Dashboard Operasional · Pro V18.2</p>
+      <p class="text-[11px] text-emerald-300 font-semibold truncate" id="userBadge">Dashboard Operasional · Pro V18.3</p>
       <h1 class="text-xl font-extrabold mt-0.5 truncate" id="sapaUser">Halo, Bli Gede 👋</h1>
       <div class="flex flex-wrap gap-x-3 gap-y-1 mt-1">
         <button onclick="bukaSet()" class="text-[10px] font-semibold text-emerald-300 underline">⚙️ Pengaturan</button>
         <button onclick="toggleDarkMode()" id="btnDark" class="text-[10px] font-semibold text-emerald-300 underline">🌙 Mode Gelap</button>
-        <button onclick="loadData()" class="text-[10px] font-semibold text-emerald-300 underline">🔄 Refresh</button>
+        <button onclick="loadData(false, true)" class="text-[10px] font-semibold text-emerald-300 underline">🔄 Refresh</button>
         <button onclick="keluar()" class="text-[10px] font-semibold text-rose-300 underline">🚪 Keluar</button>
       </div>
     </div>
-    <div class="flex items-center shrink-0"><select id="tahun" onchange="gantiTahun()" class="bg-emerald-800 text-white text-xs font-semibold px-2 py-2 rounded-xl border border-emerald-600 outline-none mr-1.5"></select><select id="periode" onchange="render()" class="bg-emerald-800 text-white text-xs font-semibold px-3 py-2 rounded-xl border border-emerald-600 outline-none"></select></div>
+    <div class="flex items-center shrink-0"><select id="tahun" onchange="gantiTahun()" class="bg-emerald-800 text-white text-xs font-semibold px-2 py-2 rounded-xl border border-emerald-600 outline-none mr-1.5"></select><select id="periode" onchange="gantiPeriode()" class="bg-emerald-800 text-white text-xs font-semibold px-3 py-2 rounded-xl border border-emerald-600 outline-none"></select></div>
   </div>
   <nav id="topnav" class="hidden md:flex items-center gap-2 mt-4">
     <button id="tnav-beranda" onclick="tab('beranda')" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-white text-emerald-800">📊 Beranda</button>
@@ -235,16 +235,16 @@ window.addEventListener('error', function(ev) {
     <div class="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
       <button type="button" onclick="unduhCSV()" class="py-2.5 rounded-xl bg-slate-100 text-xs font-bold">📦 Unduh CSV</button>
       <button type="button" onclick="cetakRekap()" class="py-2.5 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-bold">📄 Cetak Rekap</button>
-    </div>
-  </div>
-</div>
-
-<!-- MODUL JAVASCRIPT (DEFER AGAR ZERO RENDER-BLOCKING) -->
+<!-- MODUL JAVASCRIPT TERPECAH (DEFER AGAR RINGAN & ZERO RENDER-BLOCKING) -->
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script defer src="config.js?v=5"></script>
-<script defer src="js/api.js?v=4"></script>
-<script defer src="js/calc.js?v=6"></script>
-<script defer src="js/ui.js?v=11"></script>
+<script defer src="js/api.js?v=5"></script>
+<script defer src="js/calc.js?v=7"></script>
+<script defer src="js/ui-core.js?v=1"></script>
+<script defer src="js/ui-dompet.js?v=1"></script>
+<script defer src="js/ui-tour.js?v=1"></script>
+<script defer src="js/ui-analisis.js?v=1"></script>
+<script defer src="js/ui-modal.js?v=1"></script>
 
 <!-- VERCEL SPEED INSIGHTS -->
 <script>
