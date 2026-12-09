@@ -139,6 +139,8 @@ async function keluar() {
   try {
     localStorage.removeItem('dash_cache_v2');
     localStorage.removeItem('dash_cache_v1');
+    localStorage.removeItem('dash_offline_queue_v1');
+    localStorage.removeItem('dash_offline_snapshot_v1');
   } catch (e) {}
   if ($('aPass')) $('aPass').value = '';
   setAuthMsg('');
@@ -158,6 +160,371 @@ function getGoalList() {
   if (Array.isArray(g)) return g;
   return DEFAULT_GOALS.slice();
 }
+
+// ===== OFFLINE QUEUE & SNAPSHOT STORAGE =====
+const OFFLINE_QUEUE_KEY = 'dash_offline_queue_v1';
+const OFFLINE_SNAP_KEY = 'dash_offline_snapshot_v1';
+let isFlushingOffline = false;
+
+function isNetworkError(err) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  const msg = String((err && (err.message || err.details || err)) || '').toLowerCase();
+  return (
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('network request failed') ||
+    msg.includes('load failed') ||
+    msg.includes('offline') ||
+    msg.includes('timeout') ||
+    msg.includes('aborted')
+  );
+}
+
+function getOfflineQueue() {
+  try {
+    const raw = localStorage.getItem(OFFLINE_QUEUE_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function setOfflineQueue(arr) {
+  try {
+    localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(arr || []));
+  } catch (e) {}
+}
+
+window.getOfflineQueueCount = function () {
+  return getOfflineQueue().length;
+};
+
+function enqueueOfflineOp(op, args) {
+  const q = getOfflineQueue();
+  q.push({
+    id: 'q_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+    ts: Date.now(),
+    op: op,
+    args: args
+  });
+  setOfflineQueue(q);
+  saveOfflineSnapshot();
+}
+
+function saveOfflineSnapshot(extra) {
+  try {
+    if (!USER) return;
+    const prev = readOfflineSnapshot() || {};
+    const snap = {
+      user: { id: USER.id, email: USER.email || '' },
+      tx: ALL || [],
+      loadedYm: Array.from(LOADED_YM || []),
+      set: (extra && extra.set) || (DB && DB.set) || prev.set || SET_DEFAULT,
+      timer: extra && extra.timer !== undefined ? extra.timer : (DB ? Number(DB.timer || 0) : (prev.timer || 0)),
+      rpcStats: (extra && extra.rpcStats) || (DB && DB.rpcStats) || prev.rpcStats || null,
+      rpcWallets: (extra && extra.rpcWallets) || (DB && DB.rpcWallets) || prev.rpcWallets || null,
+      savedAt: Date.now()
+    };
+    localStorage.setItem(OFFLINE_SNAP_KEY, JSON.stringify(snap));
+  } catch (e) {}
+}
+
+function readOfflineSnapshot() {
+  try {
+    const raw = localStorage.getItem(OFFLINE_SNAP_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function applyOfflineQueueOptimistically(baseSet, baseTimer) {
+  const q = getOfflineQueue();
+  let setObj = Object.assign({}, SET_DEFAULT, baseSet || {});
+  let timerVal = Number(baseTimer || 0);
+
+  for (const item of q) {
+    const a = item.args || {};
+    if (item.op === 'add' && a.f) {
+      const dStr = String(a.f.tanggal || iso(new Date())).slice(0, 10);
+      TX_STORE[String(a.tempId)] = {
+        row: a.tempId,
+        d: dStr,
+        k: a.f.kategori || 'Pribadi',
+        j: a.f.jenis || 'Pengeluaran Lainnya',
+        ket: a.f.keterangan || '',
+        n: Number(a.f.nominal) || 0,
+        h: new Date(item.ts).getHours(),
+        _offline: true
+      };
+      LOADED_YM.add(dStr.slice(0, 7));
+    } else if (item.op === 'edit' && a.f) {
+      const k = String(a.row);
+      const existing = TX_STORE[k] || {};
+      const dStr = String(a.f.tanggal || existing.d || iso(new Date())).slice(0, 10);
+      TX_STORE[k] = Object.assign({}, existing, {
+        row: a.row,
+        d: dStr,
+        k: a.f.kategori || existing.k || 'Pribadi',
+        j: a.f.jenis || existing.j || 'Pengeluaran Lainnya',
+        ket: a.f.keterangan || '',
+        n: Number(a.f.nominal) || 0,
+        _offline: true
+      });
+      LOADED_YM.add(dStr.slice(0, 7));
+    } else if (item.op === 'del') {
+      delete TX_STORE[String(a.row)];
+    } else if (item.op === 'set' && a.x) {
+      setObj = Object.assign({}, setObj, a.x);
+    } else if (item.op === 'tMulai') {
+      timerVal = Number(a.ts || item.ts);
+    } else if (item.op === 'tBatal') {
+      timerVal = 0;
+    } else if (item.op === 'tSelesai') {
+      const mulai = new Date(a.mulaiTs || timerVal || item.ts);
+      const selesai = new Date(a.selesaiTs || item.ts);
+      const jam = Math.round((selesai - mulai) / 36e5 * 100) / 100;
+      const tglMulai = iso(mulai);
+      TX_STORE[String(a.tempId)] = {
+        row: a.tempId,
+        d: tglMulai,
+        k: 'GrabCar',
+        j: 'Jam On-Bid',
+        ket: 'Timer ' + pad(mulai.getHours()) + ':' + pad(mulai.getMinutes()) + '-' + pad(selesai.getHours()) + ':' + pad(selesai.getMinutes()),
+        n: jam,
+        h: mulai.getHours(),
+        _offline: true
+      };
+      timerVal = 0;
+    } else if (item.op === 'bayar') {
+      const x = (setObj.jadwal || [])[a.idx];
+      if (x) {
+        x.p = 1;
+        x.t = a.tempId;
+        TX_STORE[String(a.tempId)] = {
+          row: a.tempId,
+          d: a.tglBayar,
+          k: /^sewa/i.test(x.n) ? 'GrabCar' : 'Pribadi',
+          j: /^sewa/i.test(x.n) ? 'Sewa Mobil' : 'Tagihan / Cicilan',
+          ket: 'Bayar ' + x.n + ' $' + (a.targetWid || 'cash'),
+          n: Number(x.a) || 0,
+          h: new Date(item.ts).getHours(),
+          _offline: true
+        };
+      }
+    } else if (item.op === 'batal') {
+      const x = (setObj.jadwal || [])[a.idx];
+      if (x) {
+        if (x.t) delete TX_STORE[String(x.t)];
+        x.p = 0;
+        delete x.t;
+      }
+    }
+  }
+
+  syncAllFromStore();
+  return { set: setObj, timer: timerVal };
+}
+
+window.flushOfflineQueue = async function (silentReload) {
+  if (isFlushingOffline) return 0;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return 0;
+
+  const q = getOfflineQueue();
+  if (!q.length) return 0;
+
+  const client = initSupabase();
+  if (!client) return 0;
+
+  if (!USER) {
+    try {
+      const { data: { session } } = await client.auth.getSession();
+      if (session && session.user) USER = session.user;
+    } catch (e) {}
+  }
+  if (!USER || !USER.id) return 0;
+
+  isFlushingOffline = true;
+  let syncedCount = 0;
+  const remaining = q.slice();
+
+  try {
+    while (remaining.length > 0) {
+      const item = remaining[0];
+      const a = item.args || {};
+      markLocalMutation();
+
+      try {
+        if (item.op === 'add') {
+          const payload = baris_(a.f);
+          const { data, error } = await client.from('transactions').insert([payload]).select('*').single();
+          if (error) throw error;
+          if (a.tempId) delete TX_STORE[String(a.tempId)];
+          if (data && data.id != null) {
+            const mapped = mapTxRow(data);
+            TX_STORE[String(mapped.row)] = mapped;
+            LOADED_YM.add(mapped.d.slice(0, 7));
+          }
+        } else if (item.op === 'edit') {
+          const b = baris_(a.f);
+          delete b.user_id;
+          const { data, error } = await client.from('transactions').update(b).eq('id', a.row).select('*').single();
+          if (error) throw error;
+          if (data && data.id != null) {
+            const mapped = mapTxRow(data);
+            TX_STORE[String(mapped.row)] = mapped;
+          }
+        } else if (item.op === 'del') {
+          const { error } = await client.from('transactions').delete().eq('id', a.row);
+          if (error) throw error;
+          delete TX_STORE[String(a.row)];
+        } else if (item.op === 'set') {
+          const s = Object.assign({}, (DB && DB.set) || SET_DEFAULT, a.x);
+          const { error } = await client.from('user_settings').upsert({
+            user_id: USER.id,
+            settings: s,
+            timer: (DB && DB.timer) || 0,
+            updated_at: new Date().toISOString()
+          });
+          if (error) throw error;
+          if (DB) DB.set = s;
+        } else if (item.op === 'tMulai') {
+          const tsVal = Number(a.ts || item.ts);
+          const { error } = await client.from('user_settings').upsert({
+            user_id: USER.id,
+            settings: (DB && DB.set) || SET_DEFAULT,
+            timer: tsVal,
+            updated_at: new Date().toISOString()
+          });
+          if (error) throw error;
+          if (DB) DB.timer = tsVal;
+        } else if (item.op === 'tBatal') {
+          const { error } = await client.from('user_settings').upsert({
+            user_id: USER.id,
+            settings: (DB && DB.set) || SET_DEFAULT,
+            timer: 0,
+            updated_at: new Date().toISOString()
+          });
+          if (error) throw error;
+          if (DB) DB.timer = 0;
+        } else if (item.op === 'tSelesai') {
+          const mulai = new Date(a.mulaiTs || item.ts);
+          const selesai = new Date(a.selesaiTs || item.ts);
+          const jam = Math.round((selesai - mulai) / 36e5 * 100) / 100;
+          const tglMulai = iso(mulai);
+          const { data, error } = await client.from('transactions').insert([{
+            user_id: USER.id,
+            tanggal: tglMulai,
+            kategori: 'GrabCar',
+            jenis: 'Jam On-Bid',
+            keterangan: 'Timer ' + pad(mulai.getHours()) + ':' + pad(mulai.getMinutes()) + '-' + pad(selesai.getHours()) + ':' + pad(selesai.getMinutes()),
+            nominal: jam
+          }]).select('*').single();
+          if (error) throw error;
+          const { error: e2 } = await client.from('user_settings').upsert({
+            user_id: USER.id,
+            settings: (DB && DB.set) || SET_DEFAULT,
+            timer: 0,
+            updated_at: new Date().toISOString()
+          });
+          if (e2) throw e2;
+          if (a.tempId) delete TX_STORE[String(a.tempId)];
+          if (data && data.id != null) TX_STORE[String(data.id)] = mapTxRow(data);
+          if (DB) DB.timer = 0;
+        } else if (item.op === 'bayar') {
+          const s = JSON.parse(JSON.stringify((DB && DB.set) || SET_DEFAULT));
+          const x = (s.jadwal || [])[a.idx];
+          if (x) {
+            const { data, error } = await client.from('transactions').insert([{
+              user_id: USER.id,
+              tanggal: a.tglBayar || iso(new Date()),
+              kategori: /^sewa/i.test(x.n) ? 'GrabCar' : 'Pribadi',
+              jenis: /^sewa/i.test(x.n) ? 'Sewa Mobil' : 'Tagihan / Cicilan',
+              keterangan: 'Bayar ' + x.n + ' $' + (a.targetWid || 'cash'),
+              nominal: x.a
+            }]).select('*').single();
+            if (error) throw error;
+            x.p = 1;
+            x.t = data ? data.id : 0;
+            const { error: e2 } = await client.from('user_settings').upsert({
+              user_id: USER.id,
+              settings: s,
+              timer: (DB && DB.timer) || 0,
+              updated_at: new Date().toISOString()
+            });
+            if (e2) throw e2;
+            if (a.tempId) delete TX_STORE[String(a.tempId)];
+            if (data && data.id != null) TX_STORE[String(data.id)] = mapTxRow(data);
+            if (DB) DB.set = s;
+          }
+        } else if (item.op === 'batal') {
+          const s = JSON.parse(JSON.stringify((DB && DB.set) || SET_DEFAULT));
+          const x = (s.jadwal || [])[a.idx];
+          if (x) {
+            if (x.t && !String(x.t).startsWith('offline_')) {
+              await client.from('transactions').delete().eq('id', x.t);
+              delete TX_STORE[String(x.t)];
+            }
+            x.p = 0;
+            delete x.t;
+            const { error } = await client.from('user_settings').upsert({
+              user_id: USER.id,
+              settings: s,
+              timer: (DB && DB.timer) || 0,
+              updated_at: new Date().toISOString()
+            });
+            if (error) throw error;
+            if (DB) DB.set = s;
+          }
+        } else if (item.op === 'adjustWallet') {
+          const { error } = await client.rpc('adjust_wallet_balance', {
+            p_wallet_id: a.walletId,
+            p_target_balance: Number(a.targetBalance)
+          });
+          if (error) throw error;
+        }
+
+        remaining.shift();
+        setOfflineQueue(remaining);
+        syncedCount++;
+      } catch (err) {
+        if (isNetworkError(err)) {
+          // Masih putus koneksi, hentikan loop dan simpan sisa antrean
+          break;
+        }
+        // Error non-jaringan (misal data sudah dihapus di perangkat lain): lewati item agar tidak macet
+        console.warn('[OfflineQueue] Melewati item gagal:', item, err);
+        remaining.shift();
+        setOfflineQueue(remaining);
+      }
+    }
+
+    if (syncedCount > 0) {
+      syncAllFromStore();
+      if (typeof clearMonthTransactionCache === 'function') clearMonthTransactionCache();
+
+      if (!silentReload) {
+        await Promise.all([
+          API.loadWallets(),
+          API.loadStats(TAHUN).then((st) => {
+            if (st && DB) DB.rpcStats = st;
+          })
+        ]);
+        saveOfflineSnapshot();
+        if (typeof render === 'function') render();
+        else if (typeof renderAll === 'function') renderAll();
+        if (typeof toast === 'function') {
+          toast('✅ ' + syncedCount + ' transaksi offline berhasil dikirim!');
+        }
+      }
+    }
+  } finally {
+    isFlushingOffline = false;
+  }
+
+  return syncedCount;
+};
 
 // ===== OPERASI CRUD SUPABASE (LAZY PER BULAN) =====
 const SET_DEFAULT = {nama:'Bli Gede', bills:[], budgets:{}, energi:{}, email:'', target:0, goals:{list:DEFAULT_GOALS}, jadwal:[]};
@@ -345,12 +712,22 @@ const API = {
       }
     }
 
-    const hasil = await Promise.all(ranges.map(rg => this.fetchRange(rg.start, rg.end)));
-    hasil.forEach((rows, idx) => {
-      rows.forEach(t => { TX_STORE[String(t.row)] = t; });
-      ranges[idx].yms.forEach(ym => LOADED_YM.add(ym));
-    });
-    syncAllFromStore();
+    try {
+      const hasil = await Promise.all(ranges.map(rg => this.fetchRange(rg.start, rg.end)));
+      hasil.forEach((rows, idx) => {
+        rows.forEach(t => { TX_STORE[String(t.row)] = t; });
+        ranges[idx].yms.forEach(ym => LOADED_YM.add(ym));
+      });
+      syncAllFromStore();
+      saveOfflineSnapshot();
+    } catch (err) {
+      if (isNetworkError(err)) {
+        syncAllFromStore();
+        toast('📴 Sinyal terputus: Menampilkan data tersimpan di HP');
+        return;
+      }
+      throw err;
+    }
   },
   async loadAllForExport() {
     const client = initSupabase();
@@ -372,106 +749,360 @@ const API = {
   async load(selPeriode, forceReset) {
     const client = initSupabase();
     if (!client) throw new Error('Konfigurasi config.js belum diisi.');
+
     if (!USER) {
-      const {data:{session}} = await client.auth.getSession();
-      if (!session) throw new Error('Sesi berakhir, silakan masuk kembali.');
-      USER = session.user;
+      try {
+        const {data:{session}} = await client.auth.getSession();
+        if (session && session.user) USER = session.user;
+      } catch (e) {}
     }
-    if (typeof initRealtimeSync === 'function') initRealtimeSync();
+    if (!USER) {
+      const snap = readOfflineSnapshot();
+      if (snap && snap.user && isNetworkError(null)) {
+        USER = snap.user;
+      } else {
+        throw new Error('Sesi berakhir, silakan masuk kembali.');
+      }
+    }
 
     const sel = selPeriode || ($('periode') ? $('periode').value : BULAN[new Date().getMonth()]);
-    if (forceReset) {
-      resetTxCache();
-      if (typeof clearMonthTransactionCache === 'function') clearMonthTransactionCache();
+
+    // Jika sedang offline saat membuka aplikasi, muat dari snapshot lokal + antrean offline
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      const snap = readOfflineSnapshot();
+      if (snap && snap.user && snap.user.id === USER.id) {
+        resetTxCache();
+        (snap.tx || []).forEach(t => { TX_STORE[String(t.row)] = t; });
+        (snap.loadedYm || []).forEach(ym => LOADED_YM.add(ym));
+        const applied = applyOfflineQueueOptimistically(snap.set, snap.timer);
+        const wallets = syncWalletState(normalizeWalletRows(snap.rpcWallets));
+        toast('📴 Mode Offline: Menampilkan data lokal');
+        return {
+          ok: true,
+          tx: ALL,
+          sewa: {},
+          set: applied.set,
+          timer: applied.timer,
+          warnSet: false,
+          rpcStats: snap.rpcStats || null,
+          rpcWallets: wallets
+        };
+      }
     }
 
-    const [rpcStats, setRes, rpcWallets] = await Promise.all([
-      this.loadStats(TAHUN),
-      client.from('user_settings').select('settings,timer').eq('user_id', USER.id).maybeSingle(),
-      this.loadWallets(),
-      this.ensurePeriod(TAHUN, sel, false)
-    ]);
+    try {
+      // Kirim dulu antrean transaksi offline jika ada sebelum memuat ulang data terbaru
+      const syncedBeforeLoad = await window.flushOfflineQueue(true);
 
-    const warnSet = !!setRes.error;
-    const st = setRes.data || null;
-    const set = Object.assign({}, SET_DEFAULT, (st && st.settings) || {});
-    return {ok:true, tx:ALL, sewa:{}, set:set, timer:st ? Number(st.timer || 0) : 0, warnSet:warnSet, rpcStats:rpcStats, rpcWallets:rpcWallets};
+      if (typeof initRealtimeSync === 'function') initRealtimeSync();
+
+      if (forceReset) {
+        resetTxCache();
+        if (typeof clearMonthTransactionCache === 'function') clearMonthTransactionCache();
+      }
+
+      const [rpcStats, setRes, rpcWallets] = await Promise.all([
+        this.loadStats(TAHUN),
+        client.from('user_settings').select('settings,timer').eq('user_id', USER.id).maybeSingle(),
+        this.loadWallets(),
+        this.ensurePeriod(TAHUN, sel, false)
+      ]);
+
+      const warnSet = !!setRes.error;
+      const st = setRes.data || null;
+      const set = Object.assign({}, SET_DEFAULT, (st && st.settings) || {});
+      const timerVal = st ? Number(st.timer || 0) : 0;
+
+      // Terapkan ulang sisa antrean offline jika masih ada yang belum terkirim
+      const applied = applyOfflineQueueOptimistically(set, timerVal);
+
+      saveOfflineSnapshot({
+        set: applied.set,
+        timer: applied.timer,
+        rpcStats: rpcStats,
+        rpcWallets: rpcWallets
+      });
+
+      if (syncedBeforeLoad > 0 && typeof toast === 'function') {
+        toast('✅ ' + syncedBeforeLoad + ' transaksi offline berhasil dikirim!');
+      }
+
+      return {
+        ok: true,
+        tx: ALL,
+        sewa: {},
+        set: applied.set,
+        timer: applied.timer,
+        warnSet: warnSet,
+        rpcStats: rpcStats,
+        rpcWallets: rpcWallets
+      };
+    } catch (err) {
+      if (isNetworkError(err)) {
+        const snap = readOfflineSnapshot();
+        if (snap && snap.user && snap.user.id === USER.id) {
+          resetTxCache();
+          (snap.tx || []).forEach(t => { TX_STORE[String(t.row)] = t; });
+          (snap.loadedYm || []).forEach(ym => LOADED_YM.add(ym));
+          const applied = applyOfflineQueueOptimistically(snap.set, snap.timer);
+          const wallets = syncWalletState(normalizeWalletRows(snap.rpcWallets));
+          toast('📴 Koneksi terputus: Menampilkan data lokal');
+          return {
+            ok: true,
+            tx: ALL,
+            sewa: {},
+            set: applied.set,
+            timer: applied.timer,
+            warnSet: false,
+            rpcStats: snap.rpcStats || null,
+            rpcWallets: wallets
+          };
+        }
+      }
+      throw err;
+    }
   },
   async add(f) {
     markLocalMutation();
     const payload = baris_(f);
-    const {data, error} = await sb.from('transactions').insert([payload]).select('*').single();
-    if (error) throw error;
-    if (data && data.id != null) {
-      const mapped = mapTxRow(data);
-      const ym = mapped.d.slice(0, 7);
-      if (LOADED_YM.has(ym)) {
-        TX_STORE[String(mapped.row)] = mapped;
-        syncAllFromStore();
-      }
-      if (typeof clearMonthTransactionCache === 'function') {
-        clearMonthTransactionCache(+ym.slice(0, 4), +ym.slice(5, 7));
-      }
-    } else {
-      invalidateTxByDates(payload.tanggal);
+
+    const simpanOffline = () => {
+      const tempId = 'offline_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5);
+      TX_STORE[tempId] = {
+        row: tempId,
+        d: payload.tanggal,
+        k: payload.kategori,
+        j: payload.jenis,
+        ket: payload.keterangan,
+        n: payload.nominal,
+        h: new Date().getHours(),
+        _offline: true
+      };
+      LOADED_YM.add(payload.tanggal.slice(0, 7));
+      syncAllFromStore();
+      enqueueOfflineOp('add', { f: Object.assign({}, f), tempId: tempId });
+      toast('📴 Offline: Disimpan lokal & otomatis dikirim saat online');
+      return { ok: true, offline: true };
+    };
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return simpanOffline();
     }
-    await this.loadWallets();
-    return {ok:true};
+
+    try {
+      const {data, error} = await sb.from('transactions').insert([payload]).select('*').single();
+      if (error) throw error;
+      if (data && data.id != null) {
+        const mapped = mapTxRow(data);
+        const ym = mapped.d.slice(0, 7);
+        if (LOADED_YM.has(ym)) {
+          TX_STORE[String(mapped.row)] = mapped;
+          syncAllFromStore();
+        }
+        if (typeof clearMonthTransactionCache === 'function') {
+          clearMonthTransactionCache(+ym.slice(0, 4), +ym.slice(5, 7));
+        }
+      } else {
+        invalidateTxByDates(payload.tanggal);
+      }
+      await this.loadWallets();
+      saveOfflineSnapshot();
+      return {ok:true};
+    } catch (err) {
+      if (isNetworkError(err)) return simpanOffline();
+      throw err;
+    }
   },
   async edit(row, lama, f) {
     markLocalMutation();
     const b = baris_(f); delete b.user_id;
     const oldTx = TX_STORE[String(row)];
-    const {data, error} = await sb.from('transactions').update(b).eq('id', row).select('*').single();
-    if (error) throw error;
-    invalidateTxByDates(oldTx && oldTx.d, lama && lama.d, b.tanggal);
-    if (data && data.id != null) {
-      const mapped = mapTxRow(data);
-      if (LOADED_YM.has(mapped.d.slice(0, 7))) {
-        TX_STORE[String(mapped.row)] = mapped;
-        syncAllFromStore();
+
+    // Jika mengedit transaksi yang masih berada di antrean offline
+    if (String(row).startsWith('offline_')) {
+      const q = getOfflineQueue();
+      const idx = q.findIndex(it => it.op === 'add' && it.args && it.args.tempId === String(row));
+      if (idx >= 0) {
+        q[idx].args.f = Object.assign({}, f);
+        setOfflineQueue(q);
       }
+      TX_STORE[String(row)] = Object.assign({}, oldTx || {}, {
+        row: row,
+        d: b.tanggal,
+        k: b.kategori,
+        j: b.jenis,
+        ket: b.keterangan,
+        n: b.nominal,
+        _offline: true
+      });
+      LOADED_YM.add(b.tanggal.slice(0, 7));
+      syncAllFromStore();
+      saveOfflineSnapshot();
+      toast('📴 Offline: Perubahan transaksi lokal diperbarui');
+      return { ok: true, offline: true };
     }
-    await this.loadWallets();
-    return {ok:true};
+
+    const simpanOffline = () => {
+      TX_STORE[String(row)] = Object.assign({}, oldTx || {}, {
+        row: row,
+        d: b.tanggal,
+        k: b.kategori,
+        j: b.jenis,
+        ket: b.keterangan,
+        n: b.nominal,
+        _offline: true
+      });
+      LOADED_YM.add(b.tanggal.slice(0, 7));
+      syncAllFromStore();
+      enqueueOfflineOp('edit', { row: row, lama: lama, f: Object.assign({}, f) });
+      toast('📴 Offline: Edit disimpan lokal & akan dikirim saat online');
+      return { ok: true, offline: true };
+    };
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return simpanOffline();
+    }
+
+    try {
+      const {data, error} = await sb.from('transactions').update(b).eq('id', row).select('*').single();
+      if (error) throw error;
+      invalidateTxByDates(oldTx && oldTx.d, lama && lama.d, b.tanggal);
+      if (data && data.id != null) {
+        const mapped = mapTxRow(data);
+        if (LOADED_YM.has(mapped.d.slice(0, 7))) {
+          TX_STORE[String(mapped.row)] = mapped;
+          syncAllFromStore();
+        }
+      }
+      await this.loadWallets();
+      saveOfflineSnapshot();
+      return {ok:true};
+    } catch (err) {
+      if (isNetworkError(err)) return simpanOffline();
+      throw err;
+    }
   },
   async del(row) {
     markLocalMutation();
     const oldTx = TX_STORE[String(row)];
-    const {error} = await sb.from('transactions').delete().eq('id', row);
-    if (error) throw error;
-    delete TX_STORE[String(row)];
-    if (oldTx && oldTx.d && typeof clearMonthTransactionCache === 'function') {
-      const ym = oldTx.d.slice(0, 7);
-      clearMonthTransactionCache(+ym.slice(0, 4), +ym.slice(5, 7));
+
+    // Jika menghapus transaksi yang masih berada di antrean offline
+    if (String(row).startsWith('offline_')) {
+      const q = getOfflineQueue().filter(it => !(it.args && it.args.tempId === String(row)));
+      setOfflineQueue(q);
+      delete TX_STORE[String(row)];
+      syncAllFromStore();
+      saveOfflineSnapshot();
+      toast('📴 Transaksi lokal dihapus');
+      return { ok: true, offline: true };
     }
-    syncAllFromStore();
-    await this.loadWallets();
-    return {ok:true};
+
+    const simpanOffline = () => {
+      delete TX_STORE[String(row)];
+      syncAllFromStore();
+      enqueueOfflineOp('del', { row: row });
+      toast('📴 Offline: Penghapusan diantrekan & akan dikirim saat online');
+      return { ok: true, offline: true };
+    };
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return simpanOffline();
+    }
+
+    try {
+      const {error} = await sb.from('transactions').delete().eq('id', row);
+      if (error) throw error;
+      delete TX_STORE[String(row)];
+      if (oldTx && oldTx.d && typeof clearMonthTransactionCache === 'function') {
+        const ym = oldTx.d.slice(0, 7);
+        clearMonthTransactionCache(+ym.slice(0, 4), +ym.slice(5, 7));
+      }
+      syncAllFromStore();
+      await this.loadWallets();
+      saveOfflineSnapshot();
+      return {ok:true};
+    } catch (err) {
+      if (isNetworkError(err)) return simpanOffline();
+      throw err;
+    }
   },
   async set(x) {
     markLocalMutation();
     const s = Object.assign({}, DB.set, x);
-    const {error} = await sb.from('user_settings').upsert({user_id:USER.id, settings:s, timer:DB.timer || 0, updated_at:new Date().toISOString()});
-    if (error) throw error;
-    if (DB) DB.set = s;
-    return {ok:true};
+
+    const simpanOffline = () => {
+      if (DB) DB.set = s;
+      enqueueOfflineOp('set', { x: x });
+      toast('📴 Offline: Pengaturan disimpan lokal');
+      return { ok: true, offline: true };
+    };
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return simpanOffline();
+    }
+
+    try {
+      const {error} = await sb.from('user_settings').upsert({user_id:USER.id, settings:s, timer:DB.timer || 0, updated_at:new Date().toISOString()});
+      if (error) throw error;
+      if (DB) DB.set = s;
+      saveOfflineSnapshot();
+      return {ok:true};
+    } catch (err) {
+      if (isNetworkError(err)) return simpanOffline();
+      throw err;
+    }
   },
   async tMulai() {
     if (DB.timer) return {ok:true};
     markLocalMutation();
     const nowTs = Date.now();
-    const {error} = await sb.from('user_settings').upsert({user_id:USER.id, settings:DB.set || SET_DEFAULT, timer:nowTs, updated_at:new Date().toISOString()});
-    if (error) throw error;
-    if (DB) DB.timer = nowTs;
-    return {ok:true};
+
+    const simpanOffline = () => {
+      if (DB) DB.timer = nowTs;
+      enqueueOfflineOp('tMulai', { ts: nowTs });
+      toast('📴 Offline: Timer mulai disimpan lokal');
+      return { ok: true, offline: true };
+    };
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return simpanOffline();
+    }
+
+    try {
+      const {error} = await sb.from('user_settings').upsert({user_id:USER.id, settings:DB.set || SET_DEFAULT, timer:nowTs, updated_at:new Date().toISOString()});
+      if (error) throw error;
+      if (DB) DB.timer = nowTs;
+      saveOfflineSnapshot();
+      return {ok:true};
+    } catch (err) {
+      if (isNetworkError(err)) return simpanOffline();
+      throw err;
+    }
   },
   async tBatal() {
     markLocalMutation();
-    const {error} = await sb.from('user_settings').upsert({user_id:USER.id, settings:DB.set || SET_DEFAULT, timer:0, updated_at:new Date().toISOString()});
-    if (error) throw error;
-    if (DB) DB.timer = 0;
-    return {ok:true};
+
+    const simpanOffline = () => {
+      if (DB) DB.timer = 0;
+      enqueueOfflineOp('tBatal', {});
+      toast('📴 Offline: Pembatalan timer disimpan lokal');
+      return { ok: true, offline: true };
+    };
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return simpanOffline();
+    }
+
+    try {
+      const {error} = await sb.from('user_settings').upsert({user_id:USER.id, settings:DB.set || SET_DEFAULT, timer:0, updated_at:new Date().toISOString()});
+      if (error) throw error;
+      if (DB) DB.timer = 0;
+      saveOfflineSnapshot();
+      return {ok:true};
+    } catch (err) {
+      if (isNetworkError(err)) return simpanOffline();
+      throw err;
+    }
   },
   async tSelesai() {
     const t = DB.timer;
@@ -479,24 +1110,55 @@ const API = {
     markLocalMutation();
     const mulai = new Date(t), selesai = new Date(), jam = Math.round((selesai - mulai) / 36e5 * 100) / 100;
     const tglMulai = iso(mulai);
-    const {data, error} = await sb.from('transactions').insert([{
-      user_id:USER.id, tanggal:tglMulai, kategori:'GrabCar', jenis:'Jam On-Bid',
-      keterangan:'Timer ' + pad(mulai.getHours()) + ':' + pad(mulai.getMinutes()) + '-' + pad(selesai.getHours()) + ':' + pad(selesai.getMinutes()), nominal:jam
-    }]).select('*').single();
-    if (error) throw error;
-    const {error: e2} = await sb.from('user_settings').upsert({user_id:USER.id, settings:DB.set || SET_DEFAULT, timer:0, updated_at:new Date().toISOString()});
-    if (e2) throw e2;
-    if (DB) DB.timer = 0;
-    if (data && data.id != null) {
-      const mapped = mapTxRow(data);
-      if (LOADED_YM.has(mapped.d.slice(0, 7))) {
-        TX_STORE[String(mapped.row)] = mapped;
-        syncAllFromStore();
-      }
-    } else {
-      invalidateTxByDates(tglMulai);
+
+    const simpanOffline = () => {
+      const tempId = 'offline_' + Date.now();
+      TX_STORE[tempId] = {
+        row: tempId,
+        d: tglMulai,
+        k: 'GrabCar',
+        j: 'Jam On-Bid',
+        ket: 'Timer ' + pad(mulai.getHours()) + ':' + pad(mulai.getMinutes()) + '-' + pad(selesai.getHours()) + ':' + pad(selesai.getMinutes()),
+        n: jam,
+        h: mulai.getHours(),
+        _offline: true
+      };
+      LOADED_YM.add(tglMulai.slice(0, 7));
+      syncAllFromStore();
+      if (DB) DB.timer = 0;
+      enqueueOfflineOp('tSelesai', { mulaiTs: t, selesaiTs: selesai.getTime(), tempId: tempId });
+      toast('📴 Offline: Jam On-Bid disimpan lokal');
+      return { ok: true, jam: jam, offline: true };
+    };
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return simpanOffline();
     }
-    return {ok:true, jam:jam};
+
+    try {
+      const {data, error} = await sb.from('transactions').insert([{
+        user_id:USER.id, tanggal:tglMulai, kategori:'GrabCar', jenis:'Jam On-Bid',
+        keterangan:'Timer ' + pad(mulai.getHours()) + ':' + pad(mulai.getMinutes()) + '-' + pad(selesai.getHours()) + ':' + pad(selesai.getMinutes()), nominal:jam
+      }]).select('*').single();
+      if (error) throw error;
+      const {error: e2} = await sb.from('user_settings').upsert({user_id:USER.id, settings:DB.set || SET_DEFAULT, timer:0, updated_at:new Date().toISOString()});
+      if (e2) throw e2;
+      if (DB) DB.timer = 0;
+      if (data && data.id != null) {
+        const mapped = mapTxRow(data);
+        if (LOADED_YM.has(mapped.d.slice(0, 7))) {
+          TX_STORE[String(mapped.row)] = mapped;
+          syncAllFromStore();
+        }
+      } else {
+        invalidateTxByDates(tglMulai);
+      }
+      saveOfflineSnapshot();
+      return {ok:true, jam:jam};
+    } catch (err) {
+      if (isNetworkError(err)) return simpanOffline();
+      throw err;
+    }
   },
   async bayar(idx, wid) {
     const s = JSON.parse(JSON.stringify(DB.set)), x = (s.jadwal || [])[idx];
@@ -504,45 +1166,102 @@ const API = {
     markLocalMutation();
     const targetWid = typeof resolveWalletId === 'function' ? resolveWalletId(wid) : (wid || 'cash');
     const tglBayar = iso(new Date());
-    const {data, error} = await sb.from('transactions').insert([{
-      user_id:USER.id, tanggal:tglBayar, kategori:/^sewa/i.test(x.n) ? 'GrabCar' : 'Pribadi',
-      jenis:/^sewa/i.test(x.n) ? 'Sewa Mobil' : 'Tagihan / Cicilan',
-      keterangan:'Bayar ' + x.n + ' $' + targetWid, nominal:x.a
-    }]).select('*').single();
-    if (error) throw error;
-    x.p = 1; x.t = data ? data.id : 0;
-    const {error:e2} = await sb.from('user_settings').upsert({user_id:USER.id, settings:s, timer:DB.timer || 0, updated_at:new Date().toISOString()});
-    if (e2) throw e2;
-    if (DB) DB.set = s;
-    if (data && data.id != null) {
-      const mapped = mapTxRow(data);
-      if (LOADED_YM.has(mapped.d.slice(0, 7))) {
-        TX_STORE[String(mapped.row)] = mapped;
-        syncAllFromStore();
-      }
-    } else {
-      invalidateTxByDates(tglBayar);
+
+    const simpanOffline = () => {
+      const tempId = 'offline_' + Date.now();
+      x.p = 1;
+      x.t = tempId;
+      if (DB) DB.set = s;
+      TX_STORE[tempId] = {
+        row: tempId,
+        d: tglBayar,
+        k: /^sewa/i.test(x.n) ? 'GrabCar' : 'Pribadi',
+        j: /^sewa/i.test(x.n) ? 'Sewa Mobil' : 'Tagihan / Cicilan',
+        ket: 'Bayar ' + x.n + ' $' + targetWid,
+        n: Number(x.a) || 0,
+        h: new Date().getHours(),
+        _offline: true
+      };
+      LOADED_YM.add(tglBayar.slice(0, 7));
+      syncAllFromStore();
+      enqueueOfflineOp('bayar', { idx: idx, targetWid: targetWid, tglBayar: tglBayar, tempId: tempId });
+      toast('📴 Offline: Pembayaran cicilan disimpan lokal');
+      return { ok: true, offline: true };
+    };
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return simpanOffline();
     }
-    await this.loadWallets();
-    return {ok:true};
+
+    try {
+      const {data, error} = await sb.from('transactions').insert([{
+        user_id:USER.id, tanggal:tglBayar, kategori:/^sewa/i.test(x.n) ? 'GrabCar' : 'Pribadi',
+        jenis:/^sewa/i.test(x.n) ? 'Sewa Mobil' : 'Tagihan / Cicilan',
+        keterangan:'Bayar ' + x.n + ' $' + targetWid, nominal:x.a
+      }]).select('*').single();
+      if (error) throw error;
+      x.p = 1; x.t = data ? data.id : 0;
+      const {error:e2} = await sb.from('user_settings').upsert({user_id:USER.id, settings:s, timer:DB.timer || 0, updated_at:new Date().toISOString()});
+      if (e2) throw e2;
+      if (DB) DB.set = s;
+      if (data && data.id != null) {
+        const mapped = mapTxRow(data);
+        if (LOADED_YM.has(mapped.d.slice(0, 7))) {
+          TX_STORE[String(mapped.row)] = mapped;
+          syncAllFromStore();
+        }
+      } else {
+        invalidateTxByDates(tglBayar);
+      }
+      await this.loadWallets();
+      saveOfflineSnapshot();
+      return {ok:true};
+    } catch (err) {
+      if (isNetworkError(err)) return simpanOffline();
+      throw err;
+    }
   },
   async batal(idx) {
     const s = JSON.parse(JSON.stringify(DB.set)), x = (s.jadwal || [])[idx];
     if (!x || !x.p) throw new Error('Cicilan ini belum berstatus lunas.');
     markLocalMutation();
-    if (x.t) {
-      const oldTx = TX_STORE[String(x.t)];
-      const {error: delErr} = await sb.from('transactions').delete().eq('id', x.t);
-      if (delErr) throw delErr;
-      delete TX_STORE[String(x.t)];
-      invalidateTxByDates(oldTx && oldTx.d);
+
+    const simpanOffline = () => {
+      if (x.t) {
+        delete TX_STORE[String(x.t)];
+        syncAllFromStore();
+      }
+      x.p = 0;
+      delete x.t;
+      if (DB) DB.set = s;
+      enqueueOfflineOp('batal', { idx: idx });
+      toast('📴 Offline: Pembatalan cicilan disimpan lokal');
+      return { ok: true, offline: true };
+    };
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return simpanOffline();
     }
-    x.p = 0; delete x.t;
-    const {error} = await sb.from('user_settings').upsert({user_id:USER.id, settings:s, timer:DB.timer || 0, updated_at:new Date().toISOString()});
-    if (error) throw error;
-    if (DB) DB.set = s;
-    await this.loadWallets();
-    return {ok:true};
+
+    try {
+      if (x.t) {
+        const oldTx = TX_STORE[String(x.t)];
+        const {error: delErr} = await sb.from('transactions').delete().eq('id', x.t);
+        if (delErr) throw delErr;
+        delete TX_STORE[String(x.t)];
+        invalidateTxByDates(oldTx && oldTx.d);
+      }
+      x.p = 0; delete x.t;
+      const {error} = await sb.from('user_settings').upsert({user_id:USER.id, settings:s, timer:DB.timer || 0, updated_at:new Date().toISOString()});
+      if (error) throw error;
+      if (DB) DB.set = s;
+      await this.loadWallets();
+      saveOfflineSnapshot();
+      return {ok:true};
+    } catch (err) {
+      if (isNetworkError(err)) return simpanOffline();
+      throw err;
+    }
   }
 };
 
@@ -626,6 +1345,11 @@ const API = {
 
   window.saveWalletAdjustmentRPC = async function (walletId, targetBalance) {
     markLocalMutation();
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      enqueueOfflineOp('adjustWallet', { walletId: walletId, targetBalance: Number(targetBalance) });
+      toast('📴 Offline: Penyesuaian saldo diantrekan');
+      return { ok: true, offline: true };
+    }
     const client = getClient();
     const { data, error } = await client.rpc('adjust_wallet_balance', {
       p_wallet_id: walletId,
@@ -635,12 +1359,13 @@ const API = {
     const now = new Date();
     invalidateTxByDates(iso(now));
     await window.fetchWalletBalancesRPC();
+    saveOfflineSnapshot();
     return data;
   };
 })();
 
 // ============================================================================
-// EXTENSION: SUPABASE REALTIME SYNC (SINKRONISASI LIVE ANTAR-PERANGKAT)
+// EXTENSION: SUPABASE REALTIME SYNC & AUTO-FLUSH OFFLINE QUEUE
 // ============================================================================
 (function () {
   let rtChannel = null;
@@ -683,6 +1408,7 @@ const API = {
           );
         }
         if (tasks.length) await Promise.all(tasks);
+        saveOfflineSnapshot();
       } catch (e) {
         console.warn('[Realtime] Gagal memperbarui agregat:', e);
       }
@@ -742,6 +1468,7 @@ const API = {
     const isRemote = Date.now() - LAST_LOCAL_MUTATION > 1800;
     if (r.settings) DB.set = Object.assign({}, SET_DEFAULT, r.settings);
     if (r.timer !== undefined) DB.timer = Number(r.timer || 0);
+    saveOfflineSnapshot();
     scheduleRealtimeRefresh(false, false, isRemote);
   }
 
@@ -757,6 +1484,7 @@ const API = {
   };
 
   window.initRealtimeSync = function (forceReconnect) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     const client = initSupabase();
     if (!client || !USER || !USER.id) return;
     if (rtChannel && rtUserId === USER.id && !forceReconnect) return;
@@ -780,19 +1508,32 @@ const API = {
         if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
           console.warn('[Realtime] Koneksi terputus (' + status + '), mencoba ulang...');
           setTimeout(() => {
-            if (USER && USER.id === rtUserId) window.initRealtimeSync(true);
+            if (USER && USER.id === rtUserId && navigator.onLine !== false) {
+              window.initRealtimeSync(true);
+            }
           }, 4000);
         }
       });
   };
 
-  // Otomatis sambung ulang jika aplikasi sempat di-minimize di HP (pindah ke app ojol)
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && USER && USER.id && sb) {
-      const state = rtChannel && rtChannel.state;
-      if (!rtChannel || state === 'closed' || state === 'errored') {
-        window.initRealtimeSync(true);
-        if (typeof loadData === 'function') loadData(false, false);
+  // Kirim otomatis antrean offline begitu sinyal HP kembali
+  window.addEventListener('online', async () => {
+    await window.flushOfflineQueue(false);
+    if (USER && USER.id && sb) {
+      window.initRealtimeSync(true);
+    }
+  });
+
+  // Sambung ulang Realtime & cek antrean offline saat aplikasi dibuka lagi dari background HP
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState === 'visible' && navigator.onLine !== false) {
+      await window.flushOfflineQueue(false);
+      if (USER && USER.id && sb) {
+        const state = rtChannel && rtChannel.state;
+        if (!rtChannel || state === 'closed' || state === 'errored') {
+          window.initRealtimeSync(true);
+          if (typeof loadData === 'function') loadData(false, false);
+        }
       }
     }
   });
