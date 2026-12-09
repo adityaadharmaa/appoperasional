@@ -254,32 +254,85 @@ function buatBucketAkumulator() {
     jamG: Array(24).fill(0),
     jamTrip: Array(24).fill(0),
     jamDurasi: Array(24).fill(0),
-    jamLoggedCount: 0
+    jamLoggedCount: 0,
+    _jamEntries: []
   };
 }
 
-function distribusikanDurasiTimer(acc, t) {
-  const ket = String(t.ket || '');
-  const m = ket.match(/Timer\s+(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})/i);
-  if (!m) {
-    if (t.h >= 0 && t.h < 24) {
-      acc.jamDurasi[t.h] += Number(t.n) || 0;
-    }
-    return;
-  }
-  const sMin = (+m[1]) * 60 + (+m[2]);
-  let eMin = (+m[3]) * 60 + (+m[4]);
-  if (eMin <= sMin) eMin += 1440;
-  const totalMenit = eMin - sMin;
-  if (totalMenit <= 0 || totalMenit > 1440) return;
-
-  for (let cur = sMin; cur < eMin; ) {
-    const jamIdx = Math.floor((cur % 1440) / 60);
+function tambahDurasiKeRentangMenit(jamDurasi, sMin, eMin) {
+  const start = Math.max(0, Math.min(1440, sMin));
+  const end = Math.max(start, Math.min(1440, eMin));
+  for (let cur = start; cur < end; ) {
+    const jamIdx = Math.floor(cur / 60) % 24;
     const batasJamBerikut = (Math.floor(cur / 60) + 1) * 60;
-    const segMenit = Math.min(eMin, batasJamBerikut) - cur;
-    acc.jamDurasi[jamIdx] += segMenit / 60;
+    const segMenit = Math.min(end, batasJamBerikut) - cur;
+    if (segMenit <= 0) break;
+    jamDurasi[jamIdx] += segMenit / 60;
     cur += segMenit;
   }
+}
+
+function distribusikanSemuaJamOnBid(acc) {
+  const entries = acc._jamEntries || [];
+  for (let i = 0; i < entries.length; i++) {
+    const item = entries[i];
+    const dur = item.n;
+    if (!(dur > 0)) continue;
+
+    // 1. Prioritas utama: label eksplisit Timer HH:MM-HH:MM
+    const m = item.ket.match(/Timer\s+(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})/i);
+    if (m) {
+      const sMin = (+m[1]) * 60 + (+m[2]);
+      let eMin = (+m[3]) * 60 + (+m[4]);
+      if (eMin <= sMin) eMin += 1440;
+      const totalMenit = eMin - sMin;
+      if (totalMenit > 0 && totalMenit <= 1440) {
+        for (let cur = sMin; cur < eMin; ) {
+          const jamIdx = Math.floor((cur % 1440) / 60);
+          const batasJamBerikut = (Math.floor(cur / 60) + 1) * 60;
+          const segMenit = Math.min(eMin, batasJamBerikut) - cur;
+          if (segMenit <= 0) break;
+          acc.jamDurasi[jamIdx] += segMenit / 60;
+          cur += segMenit;
+        }
+        continue;
+      }
+    }
+
+    // 2. Input manual di hari yang ada trip: petakan ke rentang trip pertama s/d terakhir
+    const dayInfo = acc.hari[item.d];
+    const th = dayInfo && Array.isArray(dayInfo.tripHours) ? dayInfo.tripHours : [];
+    const durMin = Math.min(1440, dur * 60);
+
+    if (th.length > 0) {
+      const minH = Math.min.apply(null, th);
+      const maxH = Math.max.apply(null, th);
+      const spanStart = minH * 60;
+      const spanEnd = (maxH + 1) * 60;
+      const spanMin = spanEnd - spanStart;
+
+      if (durMin <= spanMin) {
+        const slotCount = maxH - minH + 1;
+        const perSlot = dur / slotCount;
+        for (let hIdx = minH; hIdx <= maxH; hIdx++) {
+          acc.jamDurasi[hIdx % 24] += perSlot;
+        }
+      } else {
+        const mid = (spanStart + spanEnd) / 2;
+        let sMin = mid - durMin / 2;
+        let eMin = mid + durMin / 2;
+        if (sMin < 0) { eMin = Math.min(1440, eMin - sMin); sMin = 0; }
+        if (eMin > 1440) { sMin = Math.max(0, sMin - (eMin - 1440)); eMin = 1440; }
+        tambahDurasiKeRentangMenit(acc.jamDurasi, sMin, eMin);
+      }
+    } else if (item.h >= 0 && item.h < 24) {
+      // 3. Hari tanpa trip tercatat (nihil order): hitung mundur dari jam input (anggap selesai narik)
+      const endMin = (item.h + 1) * 60;
+      const startMin = Math.max(0, endMin - durMin);
+      tambahDurasiKeRentangMenit(acc.jamDurasi, startMin, endMin);
+    }
+  }
+  delete acc._jamEntries;
 }
 
 function akumulasiTransaksiKeBucket(acc, t, energiMap) {
@@ -289,7 +342,7 @@ function akumulasiTransaksiKeBucket(acc, t, energiMap) {
   if (/sewa les/i.test(j)) { acc.sewa += t.n; return; }
 
   if (t.k === 'GrabCar' || t.k === 'GoCar') {
-    const h = acc.hari[t.d] || (acc.hari[t.d] = { g: 0, o: 0, jam: 0, km: 0, trips: 0 });
+    const h = acc.hari[t.d] || (acc.hari[t.d] = { g: 0, o: 0, jam: 0, km: 0, trips: 0, tripHours: [] });
     if (j === 'Pendapatan Kotor') {
       acc.g += t.n;
       h.g += t.n;
@@ -301,6 +354,7 @@ function akumulasiTransaksiKeBucket(acc, t, energiMap) {
         acc.jamG[t.h] += t.n;
         if (!/tip/i.test(t.ket)) acc.jamTrip[t.h]++;
         acc.jamLoggedCount++;
+        h.tripHours.push(t.h);
       }
     } else if (j === 'Bensin') {
       acc.bensin += t.n; h.o += t.n;
@@ -328,7 +382,7 @@ function akumulasiTransaksiKeBucket(acc, t, energiMap) {
       acc.km += t.n; h.km += t.n;
     } else if (j === 'Jam On-Bid') {
       acc.jam += t.n; h.jam += t.n;
-      distribusikanDurasiTimer(acc, t);
+      acc._jamEntries.push({ d: t.d, n: Number(t.n) || 0, h: t.h, ket: String(t.ket || '') });
     }
   } else if (t.k === 'Pribadi' || t.k === 'Keluarga') {
     if (j === 'Tagihan / Cicilan') acc.tagihan += t.n;
@@ -338,6 +392,8 @@ function akumulasiTransaksiKeBucket(acc, t, energiMap) {
 }
 
 function finalisasiBucket(a) {
+  distribusikanSemuaJamOnBid(a);
+
   a.net = a.g - a.bensin - a.parkir - a.tol - a.komisi - a.iuran - a.charging - a.sewaMobil;
   const ds = Object.keys(a.hari).filter(d => a.hari[d].g > 0);
   a.aktif = ds.length;
