@@ -1,19 +1,25 @@
 {
   "name": "Dashboard Operasional",
   "short_name": "Operasional",
-  "description": "Catatan keuangan dan operasional harian",
-  "start_url": "./",
+  "description": "Pembukuan & Analisis Driver Profesional",
+  "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#f8fafc",
-  "theme_color": "#065f46",
+  "background_color": "#f3f6f4",
+  "theme_color": "#064e3b",
   "icons": [
     {
-      "src": "./icon.svg",
+      "src": "apple-touch-icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
     }
   ]
 }
