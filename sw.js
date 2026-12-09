@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dash-operasional-v6';
+const CACHE_NAME = 'dash-operasional-v7';
 const APP_SHELL = [
   './',
   './index.html',
