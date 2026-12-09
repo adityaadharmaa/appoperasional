@@ -123,21 +123,21 @@ async function muatSaldoDompetRPC(force) {
       return parsed;
     }
   } catch (e) {
-    // Abaikan error sementara dan pertahankan cache terakhir
+    // Pertahankan cache terakhir saat koneksi terputus
   } finally {
     if (seq === DOMPET_RPC_SEQ) WALLET_RPC_LOADING = false;
   }
   return WALLET_RPC_CACHE;
 }
 
+// Render Saldo Aktif berdiri sendiri dari cache RPC tanpa menunggu query bulan
 function getDompetRingkasan(sel) {
-  const ann = sel === 'ANNUAL';
   if (DOMPET_SCOPE === 'all') {
     if (WALLET_RPC_CACHE) return WALLET_RPC_CACHE;
     muatSaldoDompetRPC(false);
-    // Jika RPC belum selesai dimuat pertama kali, tampilkan saldo awal (bukan sebagian bulan di ALL)
     return hitungMultiDompet([], true);
   }
+  const ann = sel === 'ANNUAL';
   const list = TX.filter(t => ann || bulanDari(t) === sel);
   return hitungMultiDompet(list, false);
 }
@@ -146,7 +146,7 @@ function getDompetRingkasan(sel) {
 function setDompetScope(sc) {
   DOMPET_SCOPE = sc;
   if (DB) {
-    $('dompetBox').innerHTML = dompetCard($('periode').value);
+    if ($('dompetBox') && $('periode')) $('dompetBox').innerHTML = dompetCard($('periode').value);
     if (CUR_TAB === 'dompet') renderTabContent('dompet');
   }
 }
@@ -188,7 +188,7 @@ function dompetCard(sel) {
     '</button>';
   }).join('');
 
-  return '<div class="card p-4">' +
+  return '<div class="card p-4 transition-opacity duration-150">' +
     '<div class="flex justify-between items-center gap-2 mb-2.5">' +
       '<div>' +
         '<h3 class="font-bold text-xs">👛 Saldo Rekening Bank, E-Wallet & Tunai</h3>' +
@@ -372,7 +372,6 @@ async function simpanSesuaikanDompet(e) {
   if (btn) { btn.disabled = true; btn.textContent = 'Menyimpan...'; }
 
   try {
-    // Pastikan cache saldo lintas bulan terbaru tersedia agar tidak salah selisih
     const rpcLatest = WALLET_RPC_CACHE || await muatSaldoDompetRPC(true);
     const rpcItem = rpcLatest && rpcLatest.items.find(x => x.id === wid);
     const curSaldo = rpcItem ? rpcItem.saldo : Number(inp.dataset.cur || 0);
@@ -388,7 +387,6 @@ async function simpanSesuaikanDompet(e) {
     }
 
     if (rpcAdjusted) {
-      // Sinkronkan DB.set.wallets dari server/RPC tanpa menggandakan selisih
       const freshRpc = await muatSaldoDompetRPC(true);
       const freshItem = freshRpc && freshRpc.items.find(x => x.id === wid);
       if (freshItem) {
@@ -396,7 +394,6 @@ async function simpanSesuaikanDompet(e) {
         if (DB && DB.set) DB.set.wallets = ws;
       }
     } else {
-      // Fallback jika fungsi RPC adjust_wallet_balance belum tersedia di database
       const newAwal = (Number(ws[idx].awal) || 0) + selisih;
       ws[idx] = Object.assign({}, ws[idx], { awal: newAwal });
       const r = await API.set({ wallets: ws });
@@ -424,7 +421,7 @@ function renderDompetTab() {
   const pCash = Math.max(0, 100 - pBank - pEw);
 
   const ringkasHtml =
-    '<div class="card p-5 lg:col-span-2">' +
+    '<div class="card p-5 lg:col-span-2 transition-opacity duration-150">' +
       '<div class="flex justify-between items-center gap-2">' +
         '<div>' +
           '<span class="lbl">Total seluruh rekening, e-wallet & tunai</span>' +
@@ -514,7 +511,7 @@ function renderDompetTab() {
           '<form onsubmit="simpanSesuaikanDompet(event)" class="space-y-2.5">' +
             '<div>' +
               '<label class="lbl">Saldo Riil di m-Banking / Dompet Saat Ini (Rp) *</label>' +
-              '<input id="wAdjRiil" type="number" inputmode="numeric" required data-cur="' + targetItem.saldo + '" oninput="previewSesuaikanDompet()" placeholder="Contoh: 360775" class="inp mt-1 font-bold">' +
+              '<input id="wAdjRiil" type="number" inputmode="numeric" required data-cur="' + targetItem.saldo + '" oninput="previewSesuaikanDompet()" placeholder="Contoh: 305000" class="inp mt-1 font-bold">' +
               '<p id="wAdjSelisih" class="text-[11px] mt-1.5 text-slate-500">Masukkan saldo riil sesuai m-Banking / dompet fisik.</p>' +
             '</div>' +
             '<button type="submit" id="btnAdjSubmit" class="w-full py-2.5 rounded-xl bg-amber-500 text-white text-xs font-bold shadow-sm">⚖️ Simpan Penyesuaian</button>' +
