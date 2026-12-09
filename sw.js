@@ -1,46 +1,78 @@
-const CACHE_NAME = 'appoperasional-v19-fix-saldo';
-const CDN_HOSTS = ['cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
+const CACHE_NAME = 'dash-operasional-v1';
+const APP_SHELL = [
+  './',
+  './index.html',
+  './api.js',
+  './manifest.json',
+  './icon.svg'
+];
 
-self.addEventListener('install', event => {
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.allSettled(APP_SHELL.map((url) => cache.add(url)))
+    )
+  );
   self.skipWaiting();
 });
 
-self.addEventListener('activate', event => {
+self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then(keys =>
-      Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k)))
-    ).then(() => self.clients.claim())
+    caches.keys().then((keys) =>
+      Promise.all(
+        keys.map((key) => (key !== CACHE_NAME ? caches.delete(key) : null))
+      )
+    )
   );
+  self.clients.claim();
 });
 
-self.addEventListener('fetch', event => {
+self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
 
+  // Jangan cache request API Supabase atau analitik
   if (
     url.hostname.includes('supabase.co') ||
-    url.hostname.includes('openstreetmap.org') ||
-    url.hostname.includes('project-osrm.org') ||
-    url.pathname.startsWith('/api/') ||
+    url.hostname.includes('vercel-insights') ||
     url.pathname.startsWith('/_vercel/')
   ) {
     return;
   }
 
-  if (url.origin === self.location.origin || CDN_HOSTS.some(h => url.hostname.includes(h))) {
+  // Untuk file lokal aplikasi: Network-First (update selalu segar, fallback cache saat offline)
+  if (url.origin === self.location.origin) {
     event.respondWith(
-      caches.match(req).then(cached => {
-        const fetchPromise = fetch(req).then(res => {
-          if (res && (res.status === 200 || res.type === 'opaque')) {
+      fetch(req)
+        .then((res) => {
+          if (res && res.status === 200) {
             const copy = res.clone();
-            caches.open(CACHE_NAME).then(c => c.put(req, copy));
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
           }
           return res;
-        }).catch(() => cached);
-        return cached || fetchPromise;
-      })
+        })
+        .catch(() =>
+          caches.match(req).then((cached) => cached || caches.match('./index.html'))
+        )
     );
+    return;
   }
+
+  // Untuk library CDN (Tailwind, Supabase SDK, Font): Cache-First dengan pembaruan latar belakang
+  event.respondWith(
+    caches.match(req).then((cached) => {
+      const networkFetch = fetch(req)
+        .then((res) => {
+          if (res && res.status === 200) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+          }
+          return res;
+        })
+        .catch(() => cached);
+      return cached || networkFetch;
+    })
+  );
 });
