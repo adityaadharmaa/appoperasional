@@ -311,7 +311,13 @@ function energiCard(sel) {
   return sec('⛽ BBM dan ⚡ listrik', 'Per jenis. Isi jumlah liter atau kWh saat mencatat untuk melihat harga per liter atau kWh.', R.length ? R.map(x => '<div class="flex justify-between items-center text-xs py-1.5 border-b border-slate-100 last:border-0"><span><b>' + esc(x.k) + '</b><br><span class="text-slate-400">' + x.c + ' kali' + (x.q ? ' · ' + (Math.round(x.q * 10) / 10).toLocaleString('id-ID') + ' ' + x.sat : '') + '</span></span><span class="text-right"><b>' + rp(x.rp) + '</b>' + (x.q ? '<br><span class="text-[10px] text-slate-400">' + rp(x.rq / x.q) + '/' + x.sat + '</span>' : '') + '</span></div>').join('') : '<p class="text-xs text-slate-400">Belum ada catatan bensin atau charging pada periode ini.</p>');
 }
 
-// ===== ANALISIS JAM GACOR & EFISIENSI PER JAM =====
+// ===== ANALISIS JAM GACOR & EFISIENSI PER JAM (INTERAKTIF) =====
+let jamPilih = null;
+function pilihJamGacor(h) {
+  jamPilih = (jamPilih === h) ? null : h;
+  render();
+}
+
 function jamCard(sel, rCache) {
   const curSel = sel || $('periode').value;
   const r = rCache || ringkas(curSel);
@@ -349,14 +355,76 @@ function jamCard(sel, rCache) {
       '</div>' +
     '</div>';
 
-  // Top 3 Jam Teratas
+  // Top 3 Jam Teratas (bisa diketuk juga)
   const topChips = ja.top3.length
     ? '<p class="text-[11px] text-slate-600 mb-2">Top 3 jam terlaris: ' + ja.top3.map(x =>
-        '<span class="inline-block bg-emerald-50 text-emerald-800 font-bold px-2 py-0.5 rounded-md mr-1">' +
+        '<button type="button" onclick="pilihJamGacor(' + x.jam + ')" class="inline-block bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 rounded-md mr-1 mb-1 transition-colors">' +
           pad(x.jam) + ':00 (' + singkat(x.g) + (x.rpJam > 0 ? ' · ' + singkat(x.rpJam) + '/jam' : '') + ')' +
-        '</span>'
+        '</button>'
       ).join('') + '</p>'
     : '';
+
+  // Grafik Batang 24 Jam Interaktif (ketuk batang untuk lihat transaksi)
+  const W = 360, H = 92, T = 30, bw = W / 24;
+  const mxJam = Math.max.apply(null, [1].concat(ja.perJam));
+  const barsSvg = ja.perJam.map((val, h) => {
+    const cx = h * bw + bw / 2;
+    const barH = val > 0 ? Math.max((val / mxJam) * H, 4) : 3;
+    const y = T + H - barH;
+    const isSel = jamPilih === h;
+    const isTop = hiSet.has(h);
+    const col = val <= 0 ? '#e2ebe6' : (isTop ? '#059669' : '#0ea5e9');
+    const selBg = isSel
+      ? '<rect x="' + (h * bw + 0.5) + '" y="2" width="' + (bw - 1) + '" height="' + (T + H + 14) + '" rx="4" fill="rgba(5,150,105,0.16)"/>'
+      : '';
+    const lbl = val > 0
+      ? '<text transform="translate(' + (cx + 2.5) + ' ' + (y - 3) + ') rotate(-90)" font-size="8" font-weight="700" fill="' + (isTop ? '#065f46' : '#0369a1') + '">' + singkat(val) + '</text>'
+      : '';
+    const axisLbl = (h % 3 === 0)
+      ? '<text x="' + cx + '" y="' + (T + H + 12) + '" font-size="8.5" font-weight="' + (isSel ? '800' : '600') + '" text-anchor="middle" fill="' + (isSel ? '#065f46' : '#6b7c75') + '">' + pad(h) + '</text>'
+      : '';
+    return '<g onclick="pilihJamGacor(' + h + ')" style="cursor:pointer">' +
+      selBg +
+      '<rect x="' + (h * bw + 2) + '" y="2" width="' + (bw - 4) + '" height="' + (T + H + 12) + '" fill="transparent"/>' +
+      '<rect x="' + (h * bw + 2.5) + '" y="' + y + '" width="' + (bw - 5) + '" height="' + barH + '" rx="2.5" fill="' + col + '"/>' +
+      lbl + axisLbl +
+    '</g>';
+  }).join('');
+
+  const chartInteractiveHtml =
+    '<svg viewBox="0 0 ' + W + ' ' + (T + H + 16) + '" class="w-full select-none">' + barsSvg + '</svg>' +
+    '<p class="text-[10px] text-slate-400 mt-0.5">💡 Ketuk batang jam pada grafik untuk melihat & mengedit transaksi di jam tersebut.</p>';
+
+  // Panel Rincian Jam Terpilih
+  let jamDetHtml = '';
+  if (jamPilih !== null && jamPilih >= 0 && jamPilih < 24) {
+    const listTx = (ja.perJamTx && ja.perJamTx[jamPilih]) || [];
+    const omzetJam = ja.perJam[jamPilih] || 0;
+    const tripJam = ja.perJamTrip[jamPilih] || 0;
+    const durJam = ja.perJamDurasi[jamPilih] || 0;
+    const netRatio = r.g > 0 ? Math.max(0, r.net / r.g) : 1;
+    const rpJamEst = durJam >= 0.25 ? (omzetJam * netRatio) / durJam : 0;
+
+    jamDetHtml =
+      '<div class="bg-slate-50 rounded-xl p-3 mt-2.5 border border-slate-200/80">' +
+        '<div class="flex justify-between items-center gap-2">' +
+          '<p class="text-xs font-bold text-slate-800">⏰ Pukul ' + pad(jamPilih) + ':00 – ' + pad(jamPilih) + ':59</p>' +
+          '<button type="button" onclick="pilihJamGacor(' + jamPilih + ')" class="text-[10px] font-bold text-slate-500 hover:text-slate-800 px-2 py-0.5 rounded-md bg-white border border-slate-200">✕ Tutup</button>' +
+        '</div>' +
+        '<p class="text-[10.5px] text-slate-500 mt-0.5 mb-2">' +
+          'Omzet <b class="text-emerald-700">' + rp(omzetJam) + '</b> · ' + tripJam + ' trip' +
+          (durJam >= 0.25 ? ' · ' + jamFmt(durJam) + ' (' + rp(rpJamEst) + '/jam)' : '') +
+        '</p>' +
+        (listTx.length
+          ? '<div class="divide-y divide-slate-200/70">' + listTx.map(entry => {
+              const badgeSpread = entry.autoSpread
+                ? '<div class="pt-1.5"><span class="inline-block text-[9.5px] font-semibold bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full">✨ Sebar otomatis dari input rapel pukul ' + pad(entry.tx.h) + ':00</span></div>'
+                : '';
+              return '<div>' + badgeSpread + item(entry.tx, false) + '</div>';
+            }).join('') + '</div>'
+          : '<p class="text-[11px] text-slate-400 py-1.5">Tidak ada trip tercatat pada jam ini.</p>') +
+      '</div>';
+  }
 
   // Breakdown 4 Blok Waktu
   const maxBlokG = Math.max.apply(null, [1].concat(ja.blok.map(b => b.g)));
@@ -387,7 +455,7 @@ function jamCard(sel, rCache) {
   return sec(
     '⏰ Analisis jam gacor & efisiensi',
     'Distribusi pendapatan 24 jam & efisiensi Rp/jam per blok waktu (hijau = Top 3 jam terlaris).',
-    kpiMini + topChips + chart(ja.perJam, ja.perJam.map((_, i) => i % 3 === 0 ? pad(i) : ''), '#0ea5e9', hiSet) + blokHtml
+    kpiMini + topChips + chartInteractiveHtml + jamDetHtml + blokHtml
   );
 }
 
