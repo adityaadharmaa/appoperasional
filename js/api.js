@@ -134,7 +134,6 @@ async function keluar() {
   USER = null;
   DB = null;
   resetTxCache();
-  if (typeof clearMonthTransactionCache === 'function') clearMonthTransactionCache();
   if (typeof resetDompetRpcCache === 'function') resetDompetRpcCache();
   try {
     localStorage.removeItem('dash_cache_v2');
@@ -662,7 +661,6 @@ window.flushOfflineQueue = async function (silentReload) {
 
     if (syncedCount > 0) {
       syncAllFromStore();
-      if (typeof clearMonthTransactionCache === 'function') clearMonthTransactionCache();
 
       if (!silentReload) {
         await Promise.all([
@@ -687,8 +685,8 @@ window.flushOfflineQueue = async function (silentReload) {
   return syncedCount;
 };
 
-// ===== OPERASI CRUD SUPABASE (LAZY PER BULAN) =====
-const SET_DEFAULT = {nama:'Bli Gede', bills:[], budgets:{}, energi:{}, email:'', target:0, goals:{list:DEFAULT_GOALS}, jadwal:[]};
+// ===== OPERASI CRUD SUPABASE (SINGLE CACHE STORE PER BULAN) =====
+const SET_DEFAULT = {nama:'Bli Gede', bills:[], budgets:{}, energi:{}, email:'', target:0, libur:0, goals:{list:DEFAULT_GOALS}, jadwal:[]};
 let TX_STORE = {};
 let LOADED_YM = new Set();
 let LAST_LOCAL_MUTATION = 0;
@@ -730,16 +728,12 @@ function invalidateTxByDates(...dates) {
     const ym = String(d).slice(0, 7);
     if (/^\d{4}-\d{2}$/.test(ym)) {
       LOADED_YM.delete(ym);
-      if (typeof clearMonthTransactionCache === 'function') {
-        clearMonthTransactionCache(+ym.slice(0, 4), +ym.slice(5, 7));
-      }
       validYmFound = true;
     }
   });
 
   if (!validYmFound) {
     resetTxCache();
-    if (typeof clearMonthTransactionCache === 'function') clearMonthTransactionCache();
   } else {
     Object.keys(TX_STORE).forEach(id => {
       const ym = String(TX_STORE[id].d || '').slice(0, 7);
@@ -958,10 +952,7 @@ const API = {
 
       if (typeof initRealtimeSync === 'function') initRealtimeSync();
 
-      if (forceReset) {
-        resetTxCache();
-        if (typeof clearMonthTransactionCache === 'function') clearMonthTransactionCache();
-      }
+      if (forceReset) resetTxCache();
 
       const [rpcStats, setRes, rpcWallets] = await Promise.all([
         this.loadStats(TAHUN),
@@ -1062,9 +1053,6 @@ const API = {
           TX_STORE[String(mapped.row)] = mapped;
           syncAllFromStore();
         }
-        if (typeof clearMonthTransactionCache === 'function') {
-          clearMonthTransactionCache(+ym.slice(0, 4), +ym.slice(5, 7));
-        }
       } else {
         invalidateTxByDates(payload.tanggal);
       }
@@ -1146,7 +1134,6 @@ const API = {
   },
   async del(row) {
     markLocalMutation();
-    const oldTx = TX_STORE[String(row)];
 
     if (String(row).startsWith('offline_')) {
       const q = getOfflineQueue().filter(it => !(it.args && it.args.tempId === String(row)));
@@ -1174,10 +1161,6 @@ const API = {
       const {error} = await sb.from('transactions').delete().eq('id', row);
       if (error) throw error;
       delete TX_STORE[String(row)];
-      if (oldTx && oldTx.d && typeof clearMonthTransactionCache === 'function') {
-        const ym = oldTx.d.slice(0, 7);
-        clearMonthTransactionCache(+ym.slice(0, 4), +ym.slice(5, 7));
-      }
       syncAllFromStore();
       await this.loadWallets();
       saveOfflineSnapshot();
@@ -1431,12 +1414,9 @@ const API = {
 };
 
 // ============================================================================
-// EXTENSION: RPC Saldo Aktif Lintas Bulan & Deduplikasi Transaksi Bulanan
+// EXTENSION: UNIFIED CACHE BRIDGE UNTUK DOMPET & TRANSAKSI BULANAN
 // ============================================================================
 (function () {
-  let monthFetchSeq = 0;
-  const monthlyCache = new Map();
-
   function getClient() {
     if (typeof sb !== 'undefined' && sb) return sb;
     if (typeof initSupabase === 'function') {
@@ -1456,44 +1436,28 @@ const API = {
   };
 
   window.fetchTransactionsDeduped = async function (year, month, forceRefresh = false) {
-    const seq = ++monthFetchSeq;
     const mm = String(month).padStart(2, '0');
-    const key = `${year}-${mm}`;
+    const ym = `${year}-${mm}`;
+    const namaBulan = BULAN[Number(month) - 1] || BULAN[new Date().getMonth()];
 
-    if (!forceRefresh && monthlyCache.has(key)) {
-      const cached = monthlyCache.get(key);
-      window.appState = window.appState || {};
-      window.appState.currentMonthTransactions = cached;
-      return cached;
+    if (forceRefresh) {
+      invalidateTxByDates(`${ym}-01`);
     }
 
-    const client = getClient();
-    const startDate = `${year}-${mm}-01`;
-    const nextM = Number(month) === 12 ? 1 : Number(month) + 1;
-    const nextY = Number(month) === 12 ? Number(year) + 1 : Number(year);
-    const endDate = `${nextY}-${String(nextM).padStart(2, '0')}-01`;
+    await API.ensurePeriod(Number(year), namaBulan, false);
 
-    const { data, error } = await client
-      .from('transactions')
-      .select('id, tanggal, kategori, jenis, keterangan, nominal, created_at, client_uid')
-      .gte('tanggal', startDate)
-      .lt('tanggal', endDate)
-      .order('tanggal', { ascending: false })
-      .order('id', { ascending: false });
-
-    if (seq !== monthFetchSeq) return null;
-    if (error) throw error;
-
-    const dedupMap = new Map();
-    for (const row of data || []) {
-      dedupMap.set(row.id, {
-        ...row,
-        nominal: Number(row.nominal || 0),
-      });
-    }
-
-    const cleanRows = Array.from(dedupMap.values());
-    monthlyCache.set(key, cleanRows);
+    const cleanRows = Object.values(TX_STORE)
+      .filter(t => t && String(t.d || '').startsWith(ym))
+      .sort((a, b) => b.d.localeCompare(a.d) || String(b.row).localeCompare(String(a.row), undefined, { numeric: true }))
+      .map(t => ({
+        id: t.row,
+        tanggal: t.d,
+        kategori: t.k,
+        jenis: t.j,
+        keterangan: t.ket,
+        nominal: Number(t.n || 0),
+        client_uid: t.uid || null
+      }));
 
     window.appState = window.appState || {};
     window.appState.currentMonthTransactions = cleanRows;
@@ -1502,9 +1466,9 @@ const API = {
 
   window.clearMonthTransactionCache = function (year, month) {
     if (year && month) {
-      monthlyCache.delete(`${year}-${String(month).padStart(2, '0')}`);
+      invalidateTxByDates(`${year}-${String(month).padStart(2, '0')}-01`);
     } else {
-      monthlyCache.clear();
+      resetTxCache();
     }
   };
 
@@ -1601,34 +1565,16 @@ const API = {
         });
       }
 
-      if (payload.old && payload.old.tanggal) {
-        const oldYm = String(payload.old.tanggal).slice(0, 7);
-        if (oldYm !== ym && typeof clearMonthTransactionCache === 'function') {
-          clearMonthTransactionCache(+oldYm.slice(0, 4), +oldYm.slice(5, 7));
-        }
-      }
-
       if (LOADED_YM.has(ym)) {
         TX_STORE[String(mapped.row)] = mapped;
         syncAllFromStore();
-      }
-      if (typeof clearMonthTransactionCache === 'function') {
-        clearMonthTransactionCache(+ym.slice(0, 4), +ym.slice(5, 7));
       }
       scheduleRealtimeRefresh(true, true, isRemote);
     } else if (evt === 'DELETE') {
       const oldRow = payload.old;
       if (!oldRow || oldRow.id == null) return;
       if (oldRow.user_id && USER && oldRow.user_id !== USER.id) return;
-      const existing = TX_STORE[String(oldRow.id)];
       delete TX_STORE[String(oldRow.id)];
-
-      if (existing && existing.d && typeof clearMonthTransactionCache === 'function') {
-        const ym = existing.d.slice(0, 7);
-        clearMonthTransactionCache(+ym.slice(0, 4), +ym.slice(5, 7));
-      } else if (typeof clearMonthTransactionCache === 'function') {
-        clearMonthTransactionCache();
-      }
       syncAllFromStore();
       scheduleRealtimeRefresh(true, true, isRemote);
     }
