@@ -44,6 +44,24 @@ function resolveWalletId(rawId) {
   return walletPrimaryId();
 }
 
+// ===== BRIDGE CACHE PERIODE UNTUK NAVIGASI INSTAN =====
+(function () {
+  if (typeof API !== 'undefined') {
+    if (!API.isPeriodCached) {
+      API.isPeriodCached = function (tahun, sel) {
+        if (typeof LOADED_YM === 'undefined' || typeof daftarYmDibutuhkan !== 'function') return false;
+        return daftarYmDibutuhkan(tahun, sel).every(ym => LOADED_YM.has(ym));
+      };
+    }
+    if (!API.prefetchPeriod) {
+      API.prefetchPeriod = async function (tahun, sel) {
+        if (API.isPeriodCached(tahun, sel)) return;
+        try { await API.ensurePeriod(tahun, sel, false); } catch (e) {}
+      };
+    }
+  }
+})();
+
 // ===== PARSER TAG KETERANGAN (#Tamu, @Energi, ~Qty, $Dompet) =====
 const ketBersih = t => (t.ket || '')
   .replace(/\s*[#@$][^\s#@~$]+/g, '')
@@ -77,7 +95,6 @@ function walletDari(t) {
   return metodeDefault(t.k, t.j, k);
 }
 
-// Alias kompatibilitas
 const metodeDari = walletDari;
 
 function parseTransferWallet(t) {
@@ -129,7 +146,12 @@ function dana(nama) {
 }
 
 function jumlahTrip(d) {
-  return ALL.filter(t => t.d === d && t.j === 'Pendapatan Kotor' && (t.k === 'GrabCar' || t.k === 'GoCar') && !/tip/i.test(t.ket)).length;
+  let c = 0;
+  for (let i = 0; i < ALL.length; i++) {
+    const t = ALL[i];
+    if (t.d === d && t.j === 'Pendapatan Kotor' && (t.k === 'GrabCar' || t.k === 'GoCar') && !/tip/i.test(t.ket)) c++;
+  }
+  return c;
 }
 
 // ===== PERHITUNGAN MULTI-DOMPET (BANK, E-WALLET & TUNAI) =====
@@ -149,7 +171,6 @@ function hitungMultiDompet(list, includeAwal) {
     };
   });
 
-  // Jika menghitung Saldo Aktif lintas tahun dan tersedia hasil agregasi server SQL
   if (includeAwal && DB && DB.rpcStats && DB.rpcStats.wallet_flows) {
     const flows = DB.rpcStats.wallet_flows;
     Object.keys(flows).forEach(rawId => {
@@ -163,20 +184,21 @@ function hitungMultiDompet(list, includeAwal) {
       target.saldo += (msk - klr);
     });
   } else {
-    list.forEach(t => {
+    for (let i = 0; i < list.length; i++) {
+      const t = list[i];
       const j = t.j || '', n = Number(t.n) || 0;
-      if (j === 'Jarak (KM)' || j === 'Jam On-Bid' || n === 0) return;
+      if (j === 'Jarak (KM)' || j === 'Jam On-Bid' || n === 0) continue;
 
       const tf = parseTransferWallet(t);
       if (tf) {
         if (map[tf.from]) { map[tf.from].keluar += n; map[tf.from].saldo -= n; }
         if (map[tf.to]) { map[tf.to].masuk += n; map[tf.to].saldo += n; }
-        return;
+        continue;
       }
 
       const wid = walletDari(t);
       const target = map[wid] || map[walletPrimaryId()];
-      if (!target) return;
+      if (!target) continue;
 
       let dir = 0;
       if (j.indexOf('Setor ') === 0) dir = -1;
@@ -191,13 +213,17 @@ function hitungMultiDompet(list, includeAwal) {
         target.keluar += n;
         target.saldo -= n;
       }
-    });
+    }
   }
 
   const items = ws.map(w => map[w.id]);
-  const totalBank = items.filter(x => x.tipe === 'bank').reduce((s, x) => s + x.saldo, 0);
-  const totalEwallet = items.filter(x => x.tipe === 'ewallet').reduce((s, x) => s + x.saldo, 0);
-  const totalTunai = items.filter(x => x.tipe === 'cash').reduce((s, x) => s + x.saldo, 0);
+  let totalBank = 0, totalEwallet = 0, totalTunai = 0;
+  for (let i = 0; i < items.length; i++) {
+    const x = items[i];
+    if (x.tipe === 'bank') totalBank += x.saldo;
+    else if (x.tipe === 'ewallet') totalEwallet += x.saldo;
+    else totalTunai += x.saldo;
+  }
   const totalSemua = totalBank + totalEwallet + totalTunai;
 
   return { items, totalBank, totalEwallet, totalTunai, totalSemua };
@@ -211,87 +237,316 @@ function hitungDompet(list) {
   };
 }
 
-// ===== PERHITUNGAN UTAMA OPERASIONAL & KEUANGAN =====
-function hitung(list) {
-  const a = {charging:0, sewaMobil:0, kwh:0, liter:0, komisi:0, iuran:0, lain:0, g:0, bensin:0, parkir:0, tol:0, cs:0, km:0, jam:0, pribadi:0, tagihan:0, hari:{}, pj:{}};
-  list.forEach(t => {
-    const j = t.j || '';
-    if (j === 'Tarik Tunai ATM' || j === 'Setor Tunai ke Bank' || j === 'Transfer Dompet') return;
-    if (/^Pendapatan (Tamu|Lain)/.test(j)) { a.lain += t.n; return; }
-    if (t.k === 'GrabCar' || t.k === 'GoCar') {
-      const h = a.hari[t.d] || (a.hari[t.d] = {g:0, o:0, jam:0, km:0});
-      if (j === 'Pendapatan Kotor') { a.g += t.n; h.g += t.n; }
-      else if (j === 'Bensin') {
-        a.bensin += t.n; h.o += t.n;
-        const e = energiDari(t);
-        const hargaTipe = (DB && DB.set && DB.set.energi && DB.set.energi[e.tipe]) ? DB.set.energi[e.tipe] : HARGA_BBM;
-        a.liter += (e.qty && e.sat === 'L') ? e.qty : t.n / hargaTipe;
-      }
-      else if (j === 'Parkir') { a.parkir += t.n; h.o += t.n; }
-      else if (j === 'Tol / Bandara') { a.tol += t.n; h.o += t.n; }
-      else if (j === 'Komisi') { a.komisi += t.n; h.o += t.n; }
-      else if (j === 'Iuran / Fee Vendor') { a.iuran += t.n; h.o += t.n; }
-      else if (j === 'Charging / Listrik') {
-        a.charging += t.n; h.o += t.n;
-        const e = energiDari(t);
-        const hargaTipe = (DB && DB.set && DB.set.energi && DB.set.energi[e.tipe]) ? DB.set.energi[e.tipe] : HARGA_KWH;
-        if (e.qty && e.sat === 'kWh') { a.kwh += e.qty; } else { a.kwh += t.n / hargaTipe; }
-      }
-      else if (j === 'Sewa Mobil') { a.sewaMobil += t.n; }
-      else if (j === 'Cuci Mobil' || j === 'Servis / Perawatan') a.cs += t.n;
-      else if (j === 'Jarak (KM)') { a.km += t.n; h.km += t.n; }
-      else if (j === 'Jam On-Bid') { a.jam += t.n; h.jam += t.n; }
-    } else if (t.k === 'Pribadi' || t.k === 'Keluarga') {
-      if (/sewa les/i.test(j)) return;
-      if (j === 'Tagihan / Cicilan') a.tagihan += t.n;
-      else a.pribadi += t.n;
-      a.pj[j] = (a.pj[j] || 0) + t.n;
+// ===== SINGLE-PASS AGGREGATION ENGINE =====
+const ZONA_WAKTU = [
+  { id: 'pagi', nama: 'Pagi', ikon: '🌅', rentang: '05:00–10:59', cek: h => h >= 5 && h <= 10 },
+  { id: 'siang', nama: 'Siang', ikon: '☀️', rentang: '11:00–15:59', cek: h => h >= 11 && h <= 15 },
+  { id: 'sore', nama: 'Sore', ikon: '🌇', rentang: '16:00–20:59', cek: h => h >= 16 && h <= 20 },
+  { id: 'malam', nama: 'Malam', ikon: '🌙', rentang: '21:00–04:59', cek: h => h >= 21 || h <= 4 }
+];
+
+function buatBucketAkumulator() {
+  return {
+    charging: 0, sewaMobil: 0, kwh: 0, liter: 0, komisi: 0, iuran: 0,
+    lain: 0, sewa: 0, g: 0, bensin: 0, parkir: 0, tol: 0, cs: 0,
+    km: 0, jam: 0, pribadi: 0, tagihan: 0, trips: 0,
+    hari: {}, pj: {},
+    jamG: Array(24).fill(0),
+    jamTrip: Array(24).fill(0),
+    jamDurasi: Array(24).fill(0),
+    jamLoggedCount: 0
+  };
+}
+
+function distribusikanDurasiTimer(acc, t) {
+  const ket = String(t.ket || '');
+  const m = ket.match(/Timer\s+(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})/i);
+  if (!m) {
+    if (t.h >= 0 && t.h < 24) {
+      acc.jamDurasi[t.h] += Number(t.n) || 0;
     }
-  });
+    return;
+  }
+  const sMin = (+m[1]) * 60 + (+m[2]);
+  let eMin = (+m[3]) * 60 + (+m[4]);
+  if (eMin <= sMin) eMin += 1440;
+  const totalMenit = eMin - sMin;
+  if (totalMenit <= 0 || totalMenit > 1440) return;
+
+  for (let cur = sMin; cur < eMin; ) {
+    const jamIdx = Math.floor((cur % 1440) / 60);
+    const batasJamBerikut = (Math.floor(cur / 60) + 1) * 60;
+    const segMenit = Math.min(eMin, batasJamBerikut) - cur;
+    acc.jamDurasi[jamIdx] += segMenit / 60;
+    cur += segMenit;
+  }
+}
+
+function akumulasiTransaksiKeBucket(acc, t, energiMap) {
+  const j = t.j || '';
+  if (j === 'Tarik Tunai ATM' || j === 'Setor Tunai ke Bank' || j === 'Transfer Dompet') return;
+  if (/^Pendapatan (Tamu|Lain)/.test(j)) { acc.lain += t.n; return; }
+  if (/sewa les/i.test(j)) { acc.sewa += t.n; return; }
+
+  if (t.k === 'GrabCar' || t.k === 'GoCar') {
+    const h = acc.hari[t.d] || (acc.hari[t.d] = { g: 0, o: 0, jam: 0, km: 0, trips: 0 });
+    if (j === 'Pendapatan Kotor') {
+      acc.g += t.n;
+      h.g += t.n;
+      if (!/tip/i.test(t.ket)) {
+        acc.trips++;
+        h.trips++;
+      }
+      if (t.h >= 0 && t.h < 24) {
+        acc.jamG[t.h] += t.n;
+        if (!/tip/i.test(t.ket)) acc.jamTrip[t.h]++;
+        acc.jamLoggedCount++;
+      }
+    } else if (j === 'Bensin') {
+      acc.bensin += t.n; h.o += t.n;
+      const e = energiDari(t);
+      const hargaTipe = (energiMap && energiMap[e.tipe]) ? energiMap[e.tipe] : HARGA_BBM;
+      acc.liter += (e.qty && e.sat === 'L') ? e.qty : t.n / hargaTipe;
+    } else if (j === 'Parkir') {
+      acc.parkir += t.n; h.o += t.n;
+    } else if (j === 'Tol / Bandara') {
+      acc.tol += t.n; h.o += t.n;
+    } else if (j === 'Komisi') {
+      acc.komisi += t.n; h.o += t.n;
+    } else if (j === 'Iuran / Fee Vendor') {
+      acc.iuran += t.n; h.o += t.n;
+    } else if (j === 'Charging / Listrik') {
+      acc.charging += t.n; h.o += t.n;
+      const e = energiDari(t);
+      const hargaTipe = (energiMap && energiMap[e.tipe]) ? energiMap[e.tipe] : HARGA_KWH;
+      acc.kwh += (e.qty && e.sat === 'kWh') ? e.qty : t.n / hargaTipe;
+    } else if (j === 'Sewa Mobil') {
+      acc.sewaMobil += t.n;
+    } else if (j === 'Cuci Mobil' || j === 'Servis / Perawatan') {
+      acc.cs += t.n;
+    } else if (j === 'Jarak (KM)') {
+      acc.km += t.n; h.km += t.n;
+    } else if (j === 'Jam On-Bid') {
+      acc.jam += t.n; h.jam += t.n;
+      distribusikanDurasiTimer(acc, t);
+    }
+  } else if (t.k === 'Pribadi' || t.k === 'Keluarga') {
+    if (j === 'Tagihan / Cicilan') acc.tagihan += t.n;
+    else acc.pribadi += t.n;
+    acc.pj[j] = (acc.pj[j] || 0) + t.n;
+  }
+}
+
+function finalisasiBucket(a) {
   a.net = a.g - a.bensin - a.parkir - a.tol - a.komisi - a.iuran - a.charging - a.sewaMobil;
   const ds = Object.keys(a.hari).filter(d => a.hari[d].g > 0);
   a.aktif = ds.length;
-  const best = f => ds.reduce((b, d) => { const v = f(a.hari[d]); return v > (b ? b.v : 0) ? {d:d, v:v} : b; }, null);
-  a.gacor = best(h => h.g - h.o);
-  a.topJam = best(h => h.jam ? (h.g - h.o) / h.jam : 0);
-  a.topKm = best(h => h.km);
+
+  let gacor = null, topJam = null, topKm = null;
+  for (let i = 0; i < ds.length; i++) {
+    const d = ds[i], h = a.hari[d];
+    const vNet = h.g - h.o;
+    if (vNet > (gacor ? gacor.v : 0)) gacor = { d: d, v: vNet };
+    const vJam = h.jam ? vNet / h.jam : 0;
+    if (vJam > (topJam ? topJam.v : 0)) topJam = { d: d, v: vJam };
+    if (h.km > (topKm ? topKm.v : 0)) topKm = { d: d, v: h.km };
+  }
+  a.gacor = gacor;
+  a.topJam = topJam;
+  a.topKm = topKm;
+
+  a.sisa = a.net + a.sewa + a.lain - a.cs - a.pribadi - a.tagihan;
+  a.rateJam = a.jam ? a.net / a.jam : 0;
+  a.bensinKm = a.km ? a.bensin / a.km : 0;
+  a.hasilKm = a.km ? a.net / a.km : 0;
+  a.kmL = a.liter > 0 ? a.km / a.liter : 0;
+  a.energiKm = a.km ? (a.bensin + a.charging) / a.km : 0;
+  a.rasio = a.g ? (a.bensin + a.parkir + a.tol + a.komisi + a.iuran + a.charging + a.sewaMobil + a.cs) / a.g * 100 : 0;
+
+  // Agregasi analisis jam gacor & efisiensi per blok waktu
+  const netRatio = a.g > 0 ? Math.max(0, a.net / a.g) : 1;
+  const totalLoggedG = a.jamG.reduce((s, x) => s + x, 0);
+  const topJamList = a.jamG
+    .map((val, jam) => ({
+      jam: jam,
+      g: val,
+      trips: a.jamTrip[jam],
+      durasi: a.jamDurasi[jam],
+      rpJam: a.jamDurasi[jam] >= 0.25 ? (val * netRatio) / a.jamDurasi[jam] : 0
+    }))
+    .filter(x => x.g > 0)
+    .sort((x, y) => y.g - x.g);
+
+  const blok = ZONA_WAKTU.map(z => {
+    let g = 0, trips = 0, durasi = 0;
+    for (let h = 0; h < 24; h++) {
+      if (z.cek(h)) {
+        g += a.jamG[h];
+        trips += a.jamTrip[h];
+        durasi += a.jamDurasi[h];
+      }
+    }
+    const bersihEst = g * netRatio;
+    const rpJam = durasi >= 0.25 ? bersihEst / durasi : 0;
+    const rpTrip = trips > 0 ? g / trips : 0;
+    const pct = totalLoggedG > 0 ? (g / totalLoggedG) * 100 : 0;
+    return {
+      id: z.id,
+      nama: z.nama,
+      ikon: z.ikon,
+      rentang: z.rentang,
+      g: g,
+      bersihEst: bersihEst,
+      trips: trips,
+      durasi: durasi,
+      rpJam: rpJam,
+      rpTrip: rpTrip,
+      pct: pct
+    };
+  });
+
+  const bestBlok = blok.slice().sort((x, y) => (y.rpJam || y.g) - (x.rpJam || x.g))[0];
+  a.jamAnalisis = {
+    perJam: a.jamG,
+    perJamDurasi: a.jamDurasi,
+    perJamTrip: a.jamTrip,
+    loggedCount: a.jamLoggedCount,
+    totalLoggedG: totalLoggedG,
+    top3: topJamList.slice(0, 3),
+    blok: blok,
+    bestBlok: bestBlok && bestBlok.g > 0 ? bestBlok : null,
+    tripPerJam: a.jam > 0 ? a.trips / a.jam : 0
+  };
+
   return a;
 }
 
+function hitung(list) {
+  const a = buatBucketAkumulator();
+  const energiMap = (DB && DB.set && DB.set.energi) || {};
+  for (let i = 0; i < list.length; i++) {
+    akumulasiTransaksiKeBucket(a, list[i], energiMap);
+  }
+  return finalisasiBucket(a);
+}
+
+// Memoized Single-Pass untuk 1 Tahun Penuh (12 bulan + Annual sekaligus)
+let RINGKAS_CACHE = { key: '', annual: null, bulan: [] };
+
+function getSinglePassTahun() {
+  const energiMap = (DB && DB.set && DB.set.energi) || {};
+  const first = ALL[0], last = ALL[ALL.length - 1];
+  const key = TAHUN + '|' + ALL.length + '|' +
+    (first ? first.row + ':' + first.d + ':' + first.n + ':' + first.j : '') + '|' +
+    (last ? last.row + ':' + last.d + ':' + last.n : '') + '|' +
+    JSON.stringify(energiMap);
+
+  if (RINGKAS_CACHE.key === key && RINGKAS_CACHE.annual) {
+    return RINGKAS_CACHE;
+  }
+
+  const annualAcc = buatBucketAkumulator();
+  const bulanAcc = Array.from({ length: 12 }, () => buatBucketAkumulator());
+  const yPrefix = String(TAHUN) + '-';
+
+  for (let i = 0; i < ALL.length; i++) {
+    const t = ALL[i];
+    if (!t.d || !t.d.startsWith(yPrefix)) continue;
+    const mIdx = (+t.d.slice(5, 7)) - 1;
+    akumulasiTransaksiKeBucket(annualAcc, t, energiMap);
+    if (mIdx >= 0 && mIdx < 12) {
+      akumulasiTransaksiKeBucket(bulanAcc[mIdx], t, energiMap);
+    }
+  }
+
+  RINGKAS_CACHE = {
+    key: key,
+    annual: finalisasiBucket(annualAcc),
+    bulan: bulanAcc.map(finalisasiBucket)
+  };
+  return RINGKAS_CACHE;
+}
+
 function sewaPerBulan() {
+  const sp = getSinglePassTahun();
   const s = {};
-  BULAN.forEach(b => s[b] = 0);
-  TX.forEach(t => { if (/sewa les/i.test(t.j)) s[bulanDari(t)] += t.n; });
+  BULAN.forEach((b, i) => { s[b] = sp.bulan[i].sewa; });
   return s;
 }
 
 function ringkas(sel) {
-  const r = hitung(TX.filter(t => sel === 'ANNUAL' || bulanDari(t) === sel)), s = sewaPerBulan();
-  r.sewa = sel === 'ANNUAL' ? BULAN.reduce((x, b) => x + s[b], 0) : s[sel];
-  r.sisa = r.net + r.sewa + r.lain - r.cs - r.pribadi - r.tagihan;
-  r.rateJam = r.jam ? r.net / r.jam : 0;
-  r.bensinKm = r.km ? r.bensin / r.km : 0;
-  r.hasilKm = r.km ? r.net / r.km : 0;
-  r.kmL = r.liter > 0 ? r.km / r.liter : 0;
-  r.energiKm = r.km ? (r.bensin + r.charging) / r.km : 0;
-  r.rasio = r.g ? (r.bensin + r.parkir + r.tol + r.komisi + r.iuran + r.charging + r.sewaMobil + r.cs) / r.g * 100 : 0;
-  return r;
-}
-
-function konteks(sel) {
-  const i = BULAN.indexOf(sel), now = new Date(), n = new Date(TAHUN, i + 1, 0).getDate();
-  const lewat = (now.getFullYear() > TAHUN || (now.getFullYear() === TAHUN && now.getMonth() > i)) ? n : (now.getFullYear() === TAHUN && now.getMonth() === i ? now.getDate() : 0);
-  return {n:n, lewat:lewat, sisa:n - lewat};
+  const sp = getSinglePassTahun();
+  if (sel === 'ANNUAL') return sp.annual;
+  const idx = BULAN.indexOf(sel);
+  return idx >= 0 ? sp.bulan[idx] : sp.annual;
 }
 
 function netBulan(b) {
-  return hitung(TX.filter(t => bulanDari(t) === b)).net;
+  const sp = getSinglePassTahun();
+  const idx = BULAN.indexOf(b);
+  return idx >= 0 ? sp.bulan[idx].net : 0;
 }
 
+// ===== KONTEKS BULAN & TARGET HARIAN DINAMIS BERBASIS HARI LIBUR =====
+function konteks(sel) {
+  const i = BULAN.indexOf(sel), now = new Date(), n = new Date(TAHUN, i + 1, 0).getDate();
+  const isPastYear = now.getFullYear() > TAHUN;
+  const isCurMonth = now.getFullYear() === TAHUN && now.getMonth() === i;
+  const isPastMonth = isPastYear || (now.getFullYear() === TAHUN && now.getMonth() > i);
+  const lewat = isPastMonth ? n : (isCurMonth ? now.getDate() : 0);
+  const sisa = n - lewat;
+
+  const liburPlan = Math.min(Math.max(0, n - 1), Math.max(0, Number(DB && DB.set && DB.set.libur) || 0));
+  let liburTerpakai = 0;
+  if (liburPlan > 0 && lewat > 0) {
+    const r = ringkas(sel);
+    const batasCek = isCurMonth ? Math.max(0, now.getDate() - 1) : lewat;
+    const ym = TAHUN + '-' + pad(i + 1);
+    for (let d = 1; d <= batasCek; d++) {
+      const h = r.hari[ym + '-' + pad(d)];
+      if (!h || !(h.g > 0)) liburTerpakai++;
+    }
+  }
+
+  const sisaLibur = Math.max(0, liburPlan - liburTerpakai);
+  const sisaKerja = isCurMonth ? Math.max(0, sisa - sisaLibur) : Math.max(0, sisa - liburPlan);
+  const totalKerja = Math.max(1, n - liburPlan);
+
+  return {
+    n: n,
+    lewat: lewat,
+    sisa: sisa,
+    liburPlan: liburPlan,
+    liburTerpakai: liburTerpakai,
+    sisaLibur: sisaLibur,
+    sisaKerja: sisaKerja,
+    totalKerja: totalKerja
+  };
+}
+
+// ===== PERBANDINGAN BULAN LALU (MTD ADIL UNTUK BULAN BERJALAN) =====
 function bandingData(sel) {
   const i = BULAN.indexOf(sel), y = i ? TAHUN : TAHUN - 1, m = i ? i - 1 : 11;
-  const hb = (yy, mm) => hitung(ALL.filter(t => t.d.slice(0, 7) === yy + '-' + pad(mm + 1)));
-  return {a:hb(TAHUN, i), b:hb(y, m), nama:BULAN[m]};
+  const ymPrev = y + '-' + pad(m + 1);
+  const now = new Date();
+  const isCurrentMonth = (TAHUN === now.getFullYear() && i === now.getMonth());
+  const prevDaysInMonth = new Date(y, m + 1, 0).getDate();
+  const mtdCutoff = Math.min(now.getDate(), prevDaysInMonth);
+  const cutoffStr = ymPrev + '-' + pad(mtdCutoff);
+
+  const a = ringkas(sel);
+  const prevAll = ALL.filter(t => t.d.startsWith(ymPrev));
+  const bFull = hitung(prevAll);
+  const bMtd = isCurrentMonth ? hitung(prevAll.filter(t => t.d <= cutoffStr)) : bFull;
+
+  return {
+    a: a,
+    b: isCurrentMonth ? bMtd : bFull,
+    bFull: bFull,
+    nama: BULAN[m],
+    isMtd: isCurrentMonth,
+    mtdDay: mtdCutoff
+  };
 }
 
 // ===== RATA-RATA 90 HARI & TARGET REALISTIS =====
