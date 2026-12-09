@@ -1,4 +1,7 @@
 const CACHE_NAME = 'dash-operasional-v7';
+self.addEventListener('install', e => { self.skipWaiting(); });
+self.addEventListener('activate', e => { e.waitUntil(self.clients.claim()); });
+
 const APP_SHELL = [
   './',
   './index.html',
