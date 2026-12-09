@@ -127,6 +127,7 @@ async function prosesAuth(e) {
 }
 
 async function keluar() {
+  if (typeof stopRealtimeSync === 'function') stopRealtimeSync();
   try {
     if (sb) await sb.auth.signOut();
   } catch (e) {}
@@ -162,6 +163,11 @@ function getGoalList() {
 const SET_DEFAULT = {nama:'Bli Gede', bills:[], budgets:{}, energi:{}, email:'', target:0, goals:{list:DEFAULT_GOALS}, jadwal:[]};
 let TX_STORE = {};
 let LOADED_YM = new Set();
+let LAST_LOCAL_MUTATION = 0;
+
+function markLocalMutation() {
+  LAST_LOCAL_MUTATION = Date.now();
+}
 
 function resetTxCache() {
   TX_STORE = {};
@@ -234,6 +240,7 @@ function syncAllFromStore() {
     .map(k => TX_STORE[k])
     .sort((a, b) => b.d.localeCompare(a.d) || String(b.row).localeCompare(String(a.row), undefined, {numeric:true}));
   TX = ALL.filter(t => +t.d.slice(0, 4) === TAHUN);
+  if (DB) DB.tx = ALL;
 }
 
 function daftarYmDibutuhkan(tahun, sel) {
@@ -370,6 +377,8 @@ const API = {
       if (!session) throw new Error('Sesi berakhir, silakan masuk kembali.');
       USER = session.user;
     }
+    if (typeof initRealtimeSync === 'function') initRealtimeSync();
+
     const sel = selPeriode || ($('periode') ? $('periode').value : BULAN[new Date().getMonth()]);
     if (forceReset) {
       resetTxCache();
@@ -389,6 +398,7 @@ const API = {
     return {ok:true, tx:ALL, sewa:{}, set:set, timer:st ? Number(st.timer || 0) : 0, warnSet:warnSet, rpcStats:rpcStats, rpcWallets:rpcWallets};
   },
   async add(f) {
+    markLocalMutation();
     const payload = baris_(f);
     const {data, error} = await sb.from('transactions').insert([payload]).select('*').single();
     if (error) throw error;
@@ -409,6 +419,7 @@ const API = {
     return {ok:true};
   },
   async edit(row, lama, f) {
+    markLocalMutation();
     const b = baris_(f); delete b.user_id;
     const oldTx = TX_STORE[String(row)];
     const {data, error} = await sb.from('transactions').update(b).eq('id', row).select('*').single();
@@ -425,6 +436,7 @@ const API = {
     return {ok:true};
   },
   async del(row) {
+    markLocalMutation();
     const oldTx = TX_STORE[String(row)];
     const {error} = await sb.from('transactions').delete().eq('id', row);
     if (error) throw error;
@@ -438,6 +450,7 @@ const API = {
     return {ok:true};
   },
   async set(x) {
+    markLocalMutation();
     const s = Object.assign({}, DB.set, x);
     const {error} = await sb.from('user_settings').upsert({user_id:USER.id, settings:s, timer:DB.timer || 0, updated_at:new Date().toISOString()});
     if (error) throw error;
@@ -446,6 +459,7 @@ const API = {
   },
   async tMulai() {
     if (DB.timer) return {ok:true};
+    markLocalMutation();
     const nowTs = Date.now();
     const {error} = await sb.from('user_settings').upsert({user_id:USER.id, settings:DB.set || SET_DEFAULT, timer:nowTs, updated_at:new Date().toISOString()});
     if (error) throw error;
@@ -453,6 +467,7 @@ const API = {
     return {ok:true};
   },
   async tBatal() {
+    markLocalMutation();
     const {error} = await sb.from('user_settings').upsert({user_id:USER.id, settings:DB.set || SET_DEFAULT, timer:0, updated_at:new Date().toISOString()});
     if (error) throw error;
     if (DB) DB.timer = 0;
@@ -461,6 +476,7 @@ const API = {
   async tSelesai() {
     const t = DB.timer;
     if (!t) throw new Error('Timer belum dimulai.');
+    markLocalMutation();
     const mulai = new Date(t), selesai = new Date(), jam = Math.round((selesai - mulai) / 36e5 * 100) / 100;
     const tglMulai = iso(mulai);
     const {data, error} = await sb.from('transactions').insert([{
@@ -485,6 +501,7 @@ const API = {
   async bayar(idx, wid) {
     const s = JSON.parse(JSON.stringify(DB.set)), x = (s.jadwal || [])[idx];
     if (!x) throw new Error('Cicilan tidak ditemukan.');
+    markLocalMutation();
     const targetWid = typeof resolveWalletId === 'function' ? resolveWalletId(wid) : (wid || 'cash');
     const tglBayar = iso(new Date());
     const {data, error} = await sb.from('transactions').insert([{
@@ -512,6 +529,7 @@ const API = {
   async batal(idx) {
     const s = JSON.parse(JSON.stringify(DB.set)), x = (s.jadwal || [])[idx];
     if (!x || !x.p) throw new Error('Cicilan ini belum berstatus lunas.');
+    markLocalMutation();
     if (x.t) {
       const oldTx = TX_STORE[String(x.t)];
       const {error: delErr} = await sb.from('transactions').delete().eq('id', x.t);
@@ -607,6 +625,7 @@ const API = {
   };
 
   window.saveWalletAdjustmentRPC = async function (walletId, targetBalance) {
+    markLocalMutation();
     const client = getClient();
     const { data, error } = await client.rpc('adjust_wallet_balance', {
       p_wallet_id: walletId,
@@ -618,4 +637,160 @@ const API = {
     await window.fetchWalletBalancesRPC();
     return data;
   };
+})();
+
+// ============================================================================
+// EXTENSION: SUPABASE REALTIME SYNC (SINKRONISASI LIVE ANTAR-PERANGKAT)
+// ============================================================================
+(function () {
+  let rtChannel = null;
+  let rtUserId = null;
+  let rtTimer = null;
+  let rtNeedStats = false;
+  let rtNeedWallets = false;
+
+  function triggerUiRefresh(isRemoteChange) {
+    if (typeof render === 'function') {
+      render();
+    } else if (typeof renderAll === 'function') {
+      renderAll();
+    } else if (typeof loadData === 'function') {
+      loadData(false, false);
+    }
+    if (isRemoteChange && typeof toast === 'function') {
+      toast('🔄 Data tersinkron otomatis');
+    }
+  }
+
+  function scheduleRealtimeRefresh(needWallets, needStats, isRemoteChange) {
+    if (needWallets) rtNeedWallets = true;
+    if (needStats) rtNeedStats = true;
+    clearTimeout(rtTimer);
+    rtTimer = setTimeout(async () => {
+      const doWallets = rtNeedWallets;
+      const doStats = rtNeedStats;
+      rtNeedWallets = false;
+      rtNeedStats = false;
+
+      try {
+        const tasks = [];
+        if (doWallets) tasks.push(API.loadWallets());
+        if (doStats) {
+          tasks.push(
+            API.loadStats(TAHUN).then(st => {
+              if (st && DB) DB.rpcStats = st;
+            })
+          );
+        }
+        if (tasks.length) await Promise.all(tasks);
+      } catch (e) {
+        console.warn('[Realtime] Gagal memperbarui agregat:', e);
+      }
+
+      triggerUiRefresh(isRemoteChange);
+    }, 450);
+  }
+
+  function handleTransactionChange(payload) {
+    const evt = payload.eventType;
+    const isRemote = Date.now() - LAST_LOCAL_MUTATION > 1800;
+
+    if (evt === 'INSERT' || evt === 'UPDATE') {
+      const r = payload.new;
+      if (!r || r.id == null) return;
+      const mapped = mapTxRow(r);
+      const ym = mapped.d.slice(0, 7);
+
+      if (payload.old && payload.old.tanggal) {
+        const oldYm = String(payload.old.tanggal).slice(0, 7);
+        if (oldYm !== ym && typeof clearMonthTransactionCache === 'function') {
+          clearMonthTransactionCache(+oldYm.slice(0, 4), +oldYm.slice(5, 7));
+        }
+      }
+
+      if (LOADED_YM.has(ym)) {
+        TX_STORE[String(mapped.row)] = mapped;
+        syncAllFromStore();
+      }
+      if (typeof clearMonthTransactionCache === 'function') {
+        clearMonthTransactionCache(+ym.slice(0, 4), +ym.slice(5, 7));
+      }
+      scheduleRealtimeRefresh(true, true, isRemote);
+    } else if (evt === 'DELETE') {
+      const oldRow = payload.old;
+      if (!oldRow || oldRow.id == null) return;
+      const existing = TX_STORE[String(oldRow.id)];
+      delete TX_STORE[String(oldRow.id)];
+
+      if (existing && existing.d && typeof clearMonthTransactionCache === 'function') {
+        const ym = existing.d.slice(0, 7);
+        clearMonthTransactionCache(+ym.slice(0, 4), +ym.slice(5, 7));
+      } else if (typeof clearMonthTransactionCache === 'function') {
+        clearMonthTransactionCache();
+      }
+      syncAllFromStore();
+      scheduleRealtimeRefresh(true, true, isRemote);
+    }
+  }
+
+  function handleSettingsChange(payload) {
+    const r = payload.new;
+    if (!r || !DB) return;
+    const isRemote = Date.now() - LAST_LOCAL_MUTATION > 1800;
+    if (r.settings) DB.set = Object.assign({}, SET_DEFAULT, r.settings);
+    if (r.timer !== undefined) DB.timer = Number(r.timer || 0);
+    scheduleRealtimeRefresh(false, false, isRemote);
+  }
+
+  window.stopRealtimeSync = function () {
+    clearTimeout(rtTimer);
+    if (rtChannel && sb) {
+      try {
+        sb.removeChannel(rtChannel);
+      } catch (e) {}
+    }
+    rtChannel = null;
+    rtUserId = null;
+  };
+
+  window.initRealtimeSync = function (forceReconnect) {
+    const client = initSupabase();
+    if (!client || !USER || !USER.id) return;
+    if (rtChannel && rtUserId === USER.id && !forceReconnect) return;
+
+    window.stopRealtimeSync();
+    rtUserId = USER.id;
+
+    rtChannel = client
+      .channel('dash-live-' + USER.id)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'transactions', filter: 'user_id=eq.' + USER.id },
+        handleTransactionChange
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'user_settings', filter: 'user_id=eq.' + USER.id },
+        handleSettingsChange
+      )
+      .subscribe((status) => {
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          console.warn('[Realtime] Koneksi terputus (' + status + '), mencoba ulang...');
+          setTimeout(() => {
+            if (USER && USER.id === rtUserId) window.initRealtimeSync(true);
+          }, 4000);
+        }
+      });
+  };
+
+  // Otomatis sambung ulang jika aplikasi sempat di-minimize di HP (pindah ke app ojol)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && USER && USER.id && sb) {
+      const state = rtChannel && rtChannel.state;
+      if (!rtChannel || state === 'closed' || state === 'errored') {
+        window.initRealtimeSync(true);
+        if (typeof loadData === 'function') loadData(false, false);
+      }
+    }
+  });
 })();
