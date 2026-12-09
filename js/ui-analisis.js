@@ -2,12 +2,12 @@
 function cicilanCard(sel) {
   const ann = sel === 'ANNUAL', J = ((DB.set && DB.set.jadwal) || []).map((x, i) => Object.assign({i:i}, x, {p:lunas(x) ? 1 : 0})), h = iso(new Date()), cur = String(new Date().getFullYear());
   if (!J.length) return sec('💳 Cicilan', '', '<p class="text-xs text-slate-400">Isi jadwal cicilan di ⚙️ Pengaturan (satu baris per cicilan).</p>');
-  const mDompet = hitungMultiDompet(ALL, true);
+  const mDompet = WALLET_RPC_CACHE || getDompetRingkasan('ANNUAL');
   const belum = J.filter(x => !x.p), sisaTot = belum.reduce((s, x) => s + x.a, 0), akhir = belum.slice().sort((a, b) => a.d.localeCompare(b.d)).pop();
   const nextBill = belum.slice().sort((a, b) => a.d.localeCompare(b.d))[0];
   const minNeed = nextBill ? nextBill.a : 0;
   const bestWallet = mDompet.items.find(w => w.saldo >= minNeed && minNeed > 0) || mDompet.items[0];
-  const defWid = bestWallet ? bestWallet.id : walletPrimaryId();
+  const defWid = bestWallet ? bestWallet.id : walletPrimaryId(); 
 
   const walletPickHtml = '<div class="flex flex-wrap items-center justify-between gap-2 bg-slate-50 px-3 py-2 rounded-xl mb-3 border border-slate-100">' +
     '<span class="text-[11px] font-semibold text-slate-600">Bayar dari:</span>' +
@@ -40,7 +40,7 @@ let armPay = null;
 async function bayar(i, btn) {
   const wid = $('cicilanWallet') ? $('cicilanWallet').value : walletPrimaryId();
   const x = ((DB && DB.set && DB.set.jadwal) || [])[i];
-  const mDompet = hitungMultiDompet(ALL, true);
+  const mDompet = WALLET_RPC_CACHE || getDompetRingkasan('ANNUAL');
   const wObj = mDompet.items.find(w => w.id === wid);
 
   if (x && wObj && wObj.saldo < x.a && armPay !== (i + '|' + wid)) {
