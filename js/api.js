@@ -141,6 +141,8 @@ async function keluar() {
     localStorage.removeItem('dash_cache_v1');
     localStorage.removeItem('dash_offline_queue_v1');
     localStorage.removeItem('dash_offline_snapshot_v1');
+    localStorage.removeItem('dash_offline_sync_lock_v1');
+    localStorage.removeItem('dash_offline_synced_ids_v1');
   } catch (e) {}
   if ($('aPass')) $('aPass').value = '';
   setAuthMsg('');
@@ -161,9 +163,12 @@ function getGoalList() {
   return DEFAULT_GOALS.slice();
 }
 
-// ===== OFFLINE QUEUE & SNAPSHOT STORAGE =====
+// ===== OFFLINE QUEUE, CROSS-TAB LOCK & SNAPSHOT STORAGE =====
 const OFFLINE_QUEUE_KEY = 'dash_offline_queue_v1';
 const OFFLINE_SNAP_KEY = 'dash_offline_snapshot_v1';
+const OFFLINE_LOCK_KEY = 'dash_offline_sync_lock_v1';
+const OFFLINE_SYNCED_KEY = 'dash_offline_synced_ids_v1';
+const TAB_INSTANCE_ID = 'tab_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
 let isFlushingOffline = false;
 
 function isNetworkError(err) {
@@ -194,6 +199,90 @@ function setOfflineQueue(arr) {
   try {
     localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(arr || []));
   } catch (e) {}
+}
+
+function removeOfflineQueueItemById(itemId) {
+  const filtered = getOfflineQueue().filter(x => x && x.id !== itemId);
+  setOfflineQueue(filtered);
+}
+
+function getSyncedOfflineIds() {
+  try {
+    const raw = localStorage.getItem(OFFLINE_SYNCED_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function hasSyncedOfflineId(itemId) {
+  if (!itemId) return false;
+  return getSyncedOfflineIds().includes(itemId);
+}
+
+function markSyncedOfflineId(itemId) {
+  if (!itemId) return;
+  try {
+    const arr = getSyncedOfflineIds();
+    if (!arr.includes(itemId)) {
+      arr.push(itemId);
+      if (arr.length > 120) arr.splice(0, arr.length - 120);
+      localStorage.setItem(OFFLINE_SYNCED_KEY, JSON.stringify(arr));
+    }
+  } catch (e) {}
+}
+
+function acquireOfflineLock() {
+  try {
+    const raw = localStorage.getItem(OFFLINE_LOCK_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.tabId !== TAB_INSTANCE_ID && (Date.now() - Number(parsed.ts || 0) < 12000)) {
+        return false;
+      }
+    }
+    localStorage.setItem(OFFLINE_LOCK_KEY, JSON.stringify({ tabId: TAB_INSTANCE_ID, ts: Date.now() }));
+    const verify = JSON.parse(localStorage.getItem(OFFLINE_LOCK_KEY) || '{}');
+    return verify.tabId === TAB_INSTANCE_ID;
+  } catch (e) {
+    return true;
+  }
+}
+
+function renewOfflineLock() {
+  try {
+    localStorage.setItem(OFFLINE_LOCK_KEY, JSON.stringify({ tabId: TAB_INSTANCE_ID, ts: Date.now() }));
+  } catch (e) {}
+}
+
+function releaseOfflineLock() {
+  try {
+    const raw = localStorage.getItem(OFFLINE_LOCK_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.tabId === TAB_INSTANCE_ID) {
+      localStorage.removeItem(OFFLINE_LOCK_KEY);
+    }
+  } catch (e) {}
+}
+
+async function insertTxIdempotent(client, payload) {
+  let res = await client.from('transactions').insert([payload]).select('*').single();
+  if (res.error) {
+    // Jika client_uid sudah masuk sebelumnya (duplicate key 23505), anggap sukses & ambil baris yang ada
+    if (res.error.code === '23505' && payload.client_uid) {
+      const existing = await client.from('transactions').select('*').eq('client_uid', payload.client_uid).maybeSingle();
+      return { data: existing.data || null, error: null, duplicateIgnored: true };
+    }
+    // Fallback jika kolom client_uid belum dibuat di database
+    if (payload.client_uid && String(res.error.message || '').includes('client_uid')) {
+      const fallbackPayload = Object.assign({}, payload);
+      delete fallbackPayload.client_uid;
+      res = await client.from('transactions').insert([fallbackPayload]).select('*').single();
+    }
+  }
+  return res;
 }
 
 window.getOfflineQueueCount = function () {
@@ -245,6 +334,7 @@ function applyOfflineQueueOptimistically(baseSet, baseTimer) {
   let timerVal = Number(baseTimer || 0);
 
   for (const item of q) {
+    if (!item || hasSyncedOfflineId(item.id)) continue;
     const a = item.args || {};
     if (item.op === 'add' && a.f) {
       const dStr = String(a.f.tanggal || iso(new Date())).slice(0, 10);
@@ -330,12 +420,14 @@ function applyOfflineQueueOptimistically(baseSet, baseTimer) {
 window.flushOfflineQueue = async function (silentReload) {
   if (isFlushingOffline) return 0;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return 0;
-
-  const q = getOfflineQueue();
-  if (!q.length) return 0;
+  if (!getOfflineQueue().length) return 0;
+  if (!acquireOfflineLock()) return 0;
 
   const client = initSupabase();
-  if (!client) return 0;
+  if (!client) {
+    releaseOfflineLock();
+    return 0;
+  }
 
   if (!USER) {
     try {
@@ -343,22 +435,40 @@ window.flushOfflineQueue = async function (silentReload) {
       if (session && session.user) USER = session.user;
     } catch (e) {}
   }
-  if (!USER || !USER.id) return 0;
+  if (!USER || !USER.id) {
+    releaseOfflineLock();
+    return 0;
+  }
 
   isFlushingOffline = true;
   let syncedCount = 0;
-  const remaining = q.slice();
 
   try {
-    while (remaining.length > 0) {
-      const item = remaining[0];
+    for (;;) {
+      const currentQueue = getOfflineQueue();
+      if (!currentQueue.length) break;
+
+      renewOfflineLock();
+      const item = currentQueue[0];
+      if (!item || !item.id) {
+        currentQueue.shift();
+        setOfflineQueue(currentQueue);
+        continue;
+      }
+
+      // Lewati jika item ini sudah berhasil terkirim oleh tab/proses lain
+      if (hasSyncedOfflineId(item.id)) {
+        removeOfflineQueueItemById(item.id);
+        continue;
+      }
+
       const a = item.args || {};
       markLocalMutation();
 
       try {
         if (item.op === 'add') {
-          const payload = baris_(a.f);
-          const { data, error } = await client.from('transactions').insert([payload]).select('*').single();
+          const payload = baris_(a.f, item.id);
+          const { data, error } = await insertTxIdempotent(client, payload);
           if (error) throw error;
           if (a.tempId) delete TX_STORE[String(a.tempId)];
           if (data && data.id != null) {
@@ -413,14 +523,15 @@ window.flushOfflineQueue = async function (silentReload) {
           const selesai = new Date(a.selesaiTs || item.ts);
           const jam = Math.round((selesai - mulai) / 36e5 * 100) / 100;
           const tglMulai = iso(mulai);
-          const { data, error } = await client.from('transactions').insert([{
+          const { data, error } = await insertTxIdempotent(client, {
             user_id: USER.id,
             tanggal: tglMulai,
             kategori: 'GrabCar',
             jenis: 'Jam On-Bid',
             keterangan: 'Timer ' + pad(mulai.getHours()) + ':' + pad(mulai.getMinutes()) + '-' + pad(selesai.getHours()) + ':' + pad(selesai.getMinutes()),
-            nominal: jam
-          }]).select('*').single();
+            nominal: jam,
+            client_uid: item.id
+          });
           if (error) throw error;
           const { error: e2 } = await client.from('user_settings').upsert({
             user_id: USER.id,
@@ -436,14 +547,15 @@ window.flushOfflineQueue = async function (silentReload) {
           const s = JSON.parse(JSON.stringify((DB && DB.set) || SET_DEFAULT));
           const x = (s.jadwal || [])[a.idx];
           if (x) {
-            const { data, error } = await client.from('transactions').insert([{
+            const { data, error } = await insertTxIdempotent(client, {
               user_id: USER.id,
               tanggal: a.tglBayar || iso(new Date()),
               kategori: /^sewa/i.test(x.n) ? 'GrabCar' : 'Pribadi',
               jenis: /^sewa/i.test(x.n) ? 'Sewa Mobil' : 'Tagihan / Cicilan',
               keterangan: 'Bayar ' + x.n + ' $' + (a.targetWid || 'cash'),
-              nominal: x.a
-            }]).select('*').single();
+              nominal: x.a,
+              client_uid: item.id
+            });
             if (error) throw error;
             x.p = 1;
             x.t = data ? data.id : 0;
@@ -485,18 +597,16 @@ window.flushOfflineQueue = async function (silentReload) {
           if (error) throw error;
         }
 
-        remaining.shift();
-        setOfflineQueue(remaining);
+        markSyncedOfflineId(item.id);
+        removeOfflineQueueItemById(item.id);
         syncedCount++;
       } catch (err) {
         if (isNetworkError(err)) {
-          // Masih putus koneksi, hentikan loop dan simpan sisa antrean
           break;
         }
-        // Error non-jaringan (misal data sudah dihapus di perangkat lain): lewati item agar tidak macet
         console.warn('[OfflineQueue] Melewati item gagal:', item, err);
-        remaining.shift();
-        setOfflineQueue(remaining);
+        markSyncedOfflineId(item.id);
+        removeOfflineQueueItemById(item.id);
       }
     }
 
@@ -521,6 +631,7 @@ window.flushOfflineQueue = async function (silentReload) {
     }
   } finally {
     isFlushingOffline = false;
+    releaseOfflineLock();
   }
 
   return syncedCount;
@@ -629,11 +740,13 @@ function daftarYmDibutuhkan(tahun, sel) {
   return Array.from(need).sort();
 }
 
-function baris_(f) {
+function baris_(f, clientUid) {
   const n = Number(f.nominal);
   if (isNaN(n)) throw new Error('Nominal tidak valid');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(f.tanggal)) throw new Error('Tanggal tidak valid');
-  return {user_id:USER.id, tanggal:f.tanggal, kategori:f.kategori, jenis:f.jenis, keterangan:f.keterangan || '', nominal:n};
+  const row = {user_id:USER.id, tanggal:f.tanggal, kategori:f.kategori, jenis:f.jenis, keterangan:f.keterangan || '', nominal:n};
+  if (clientUid) row.client_uid = String(clientUid);
+  return row;
 }
 
 const API = {
@@ -767,7 +880,6 @@ const API = {
 
     const sel = selPeriode || ($('periode') ? $('periode').value : BULAN[new Date().getMonth()]);
 
-    // Jika sedang offline saat membuka aplikasi, muat dari snapshot lokal + antrean offline
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       const snap = readOfflineSnapshot();
       if (snap && snap.user && snap.user.id === USER.id) {
@@ -791,7 +903,6 @@ const API = {
     }
 
     try {
-      // Kirim dulu antrean transaksi offline jika ada sebelum memuat ulang data terbaru
       const syncedBeforeLoad = await window.flushOfflineQueue(true);
 
       if (typeof initRealtimeSync === 'function') initRealtimeSync();
@@ -813,7 +924,6 @@ const API = {
       const set = Object.assign({}, SET_DEFAULT, (st && st.settings) || {});
       const timerVal = st ? Number(st.timer || 0) : 0;
 
-      // Terapkan ulang sisa antrean offline jika masih ada yang belum terkirim
       const applied = applyOfflineQueueOptimistically(set, timerVal);
 
       saveOfflineSnapshot({
@@ -918,7 +1028,6 @@ const API = {
     const b = baris_(f); delete b.user_id;
     const oldTx = TX_STORE[String(row)];
 
-    // Jika mengedit transaksi yang masih berada di antrean offline
     if (String(row).startsWith('offline_')) {
       const q = getOfflineQueue();
       const idx = q.findIndex(it => it.op === 'add' && it.args && it.args.tempId === String(row));
@@ -986,7 +1095,6 @@ const API = {
     markLocalMutation();
     const oldTx = TX_STORE[String(row)];
 
-    // Jika menghapus transaksi yang masih berada di antrean offline
     if (String(row).startsWith('offline_')) {
       const q = getOfflineQueue().filter(it => !(it.args && it.args.tempId === String(row)));
       setOfflineQueue(q);
@@ -1516,25 +1624,31 @@ const API = {
       });
   };
 
-  // Kirim otomatis antrean offline begitu sinyal HP kembali
-  window.addEventListener('online', async () => {
-    await window.flushOfflineQueue(false);
-    if (USER && USER.id && sb) {
-      window.initRealtimeSync(true);
-    }
+  // Kirim otomatis antrean offline begitu sinyal HP kembali (dengan jitter anti-tabrakan tab)
+  window.addEventListener('online', () => {
+    const jitter = 150 + Math.floor(Math.random() * 350);
+    setTimeout(async () => {
+      await window.flushOfflineQueue(false);
+      if (USER && USER.id && sb) {
+        window.initRealtimeSync(true);
+      }
+    }, jitter);
   });
 
   // Sambung ulang Realtime & cek antrean offline saat aplikasi dibuka lagi dari background HP
-  document.addEventListener('visibilitychange', async () => {
+  document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && navigator.onLine !== false) {
-      await window.flushOfflineQueue(false);
-      if (USER && USER.id && sb) {
-        const state = rtChannel && rtChannel.state;
-        if (!rtChannel || state === 'closed' || state === 'errored') {
-          window.initRealtimeSync(true);
-          if (typeof loadData === 'function') loadData(false, false);
+      const jitter = 200 + Math.floor(Math.random() * 400);
+      setTimeout(async () => {
+        await window.flushOfflineQueue(false);
+        if (USER && USER.id && sb) {
+          const state = rtChannel && rtChannel.state;
+          if (!rtChannel || state === 'closed' || state === 'errored') {
+            window.initRealtimeSync(true);
+            if (typeof loadData === 'function') loadData(false, false);
+          }
         }
-      }
+      }, jitter);
     }
   });
 })();
