@@ -227,7 +227,7 @@ function markSyncedOfflineId(itemId) {
     const arr = getSyncedOfflineIds();
     if (!arr.includes(itemId)) {
       arr.push(itemId);
-      if (arr.length > 120) arr.splice(0, arr.length - 120);
+      if (arr.length > 150) arr.splice(0, arr.length - 150);
       localStorage.setItem(OFFLINE_SYNCED_KEY, JSON.stringify(arr));
     }
   } catch (e) {}
@@ -268,21 +268,44 @@ function releaseOfflineLock() {
 }
 
 async function insertTxIdempotent(client, payload) {
-  let res = await client.from('transactions').insert([payload]).select('*').single();
-  if (res.error) {
-    // Jika client_uid sudah masuk sebelumnya (duplicate key 23505), anggap sukses & ambil baris yang ada
-    if (res.error.code === '23505' && payload.client_uid) {
-      const existing = await client.from('transactions').select('*').eq('client_uid', payload.client_uid).maybeSingle();
+  if (payload.client_uid) {
+    // Upsert atomik pada client_uid: jika baris sudah ada di PostgreSQL, otomatis diabaikan (tidak pernah double)
+    const { data, error } = await client
+      .from('transactions')
+      .upsert([payload], { onConflict: 'client_uid', ignoreDuplicates: true })
+      .select('*')
+      .maybeSingle();
+
+    if (!error) {
+      if (data) return { data: data, error: null };
+      const existing = await client
+        .from('transactions')
+        .select('*')
+        .eq('client_uid', payload.client_uid)
+        .maybeSingle();
       return { data: existing.data || null, error: null, duplicateIgnored: true };
     }
-    // Fallback jika kolom client_uid belum dibuat di database
-    if (payload.client_uid && String(res.error.message || '').includes('client_uid')) {
+
+    if (error.code === '23505') {
+      const existing = await client
+        .from('transactions')
+        .select('*')
+        .eq('client_uid', payload.client_uid)
+        .maybeSingle();
+      return { data: existing.data || null, error: null, duplicateIgnored: true };
+    }
+
+    // Jika schema cache PostgREST belum mengenali client_uid, coba insert biasa sekali
+    if (String(error.message || '').includes('client_uid')) {
       const fallbackPayload = Object.assign({}, payload);
       delete fallbackPayload.client_uid;
-      res = await client.from('transactions').insert([fallbackPayload]).select('*').single();
+      return await client.from('transactions').insert([fallbackPayload]).select('*').single();
     }
+
+    return { data: null, error: error };
   }
-  return res;
+
+  return await client.from('transactions').insert([payload]).select('*').single();
 }
 
 window.getOfflineQueueCount = function () {
@@ -456,7 +479,6 @@ window.flushOfflineQueue = async function (silentReload) {
         continue;
       }
 
-      // Lewati jika item ini sudah berhasil terkirim oleh tab/proses lain
       if (hasSyncedOfflineId(item.id)) {
         removeOfflineQueueItemById(item.id);
         continue;
@@ -468,7 +490,7 @@ window.flushOfflineQueue = async function (silentReload) {
       try {
         if (item.op === 'add') {
           const payload = baris_(a.f, item.id);
-          const { data, error } = await insertTxIdempotent(client, payload);
+          const { data, error, duplicateIgnored } = await insertTxIdempotent(client, payload);
           if (error) throw error;
           if (a.tempId) delete TX_STORE[String(a.tempId)];
           if (data && data.id != null) {
@@ -476,6 +498,7 @@ window.flushOfflineQueue = async function (silentReload) {
             TX_STORE[String(mapped.row)] = mapped;
             LOADED_YM.add(mapped.d.slice(0, 7));
           }
+          if (!duplicateIgnored) syncedCount++;
         } else if (item.op === 'edit') {
           const b = baris_(a.f);
           delete b.user_id;
@@ -485,10 +508,12 @@ window.flushOfflineQueue = async function (silentReload) {
             const mapped = mapTxRow(data);
             TX_STORE[String(mapped.row)] = mapped;
           }
+          syncedCount++;
         } else if (item.op === 'del') {
           const { error } = await client.from('transactions').delete().eq('id', a.row);
           if (error) throw error;
           delete TX_STORE[String(a.row)];
+          syncedCount++;
         } else if (item.op === 'set') {
           const s = Object.assign({}, (DB && DB.set) || SET_DEFAULT, a.x);
           const { error } = await client.from('user_settings').upsert({
@@ -499,6 +524,7 @@ window.flushOfflineQueue = async function (silentReload) {
           });
           if (error) throw error;
           if (DB) DB.set = s;
+          syncedCount++;
         } else if (item.op === 'tMulai') {
           const tsVal = Number(a.ts || item.ts);
           const { error } = await client.from('user_settings').upsert({
@@ -509,6 +535,7 @@ window.flushOfflineQueue = async function (silentReload) {
           });
           if (error) throw error;
           if (DB) DB.timer = tsVal;
+          syncedCount++;
         } else if (item.op === 'tBatal') {
           const { error } = await client.from('user_settings').upsert({
             user_id: USER.id,
@@ -518,12 +545,13 @@ window.flushOfflineQueue = async function (silentReload) {
           });
           if (error) throw error;
           if (DB) DB.timer = 0;
+          syncedCount++;
         } else if (item.op === 'tSelesai') {
           const mulai = new Date(a.mulaiTs || item.ts);
           const selesai = new Date(a.selesaiTs || item.ts);
           const jam = Math.round((selesai - mulai) / 36e5 * 100) / 100;
           const tglMulai = iso(mulai);
-          const { data, error } = await insertTxIdempotent(client, {
+          const { data, error, duplicateIgnored } = await insertTxIdempotent(client, {
             user_id: USER.id,
             tanggal: tglMulai,
             kategori: 'GrabCar',
@@ -543,11 +571,12 @@ window.flushOfflineQueue = async function (silentReload) {
           if (a.tempId) delete TX_STORE[String(a.tempId)];
           if (data && data.id != null) TX_STORE[String(data.id)] = mapTxRow(data);
           if (DB) DB.timer = 0;
+          if (!duplicateIgnored) syncedCount++;
         } else if (item.op === 'bayar') {
           const s = JSON.parse(JSON.stringify((DB && DB.set) || SET_DEFAULT));
           const x = (s.jadwal || [])[a.idx];
           if (x) {
-            const { data, error } = await insertTxIdempotent(client, {
+            const { data, error, duplicateIgnored } = await insertTxIdempotent(client, {
               user_id: USER.id,
               tanggal: a.tglBayar || iso(new Date()),
               kategori: /^sewa/i.test(x.n) ? 'GrabCar' : 'Pribadi',
@@ -569,6 +598,7 @@ window.flushOfflineQueue = async function (silentReload) {
             if (a.tempId) delete TX_STORE[String(a.tempId)];
             if (data && data.id != null) TX_STORE[String(data.id)] = mapTxRow(data);
             if (DB) DB.set = s;
+            if (!duplicateIgnored) syncedCount++;
           }
         } else if (item.op === 'batal') {
           const s = JSON.parse(JSON.stringify((DB && DB.set) || SET_DEFAULT));
@@ -588,6 +618,7 @@ window.flushOfflineQueue = async function (silentReload) {
             });
             if (error) throw error;
             if (DB) DB.set = s;
+            syncedCount++;
           }
         } else if (item.op === 'adjustWallet') {
           const { error } = await client.rpc('adjust_wallet_balance', {
@@ -595,11 +626,11 @@ window.flushOfflineQueue = async function (silentReload) {
             p_target_balance: Number(a.targetBalance)
           });
           if (error) throw error;
+          syncedCount++;
         }
 
         markSyncedOfflineId(item.id);
         removeOfflineQueueItemById(item.id);
-        syncedCount++;
       } catch (err) {
         if (isNetworkError(err)) {
           break;
@@ -1624,7 +1655,6 @@ const API = {
       });
   };
 
-  // Kirim otomatis antrean offline begitu sinyal HP kembali (dengan jitter anti-tabrakan tab)
   window.addEventListener('online', () => {
     const jitter = 150 + Math.floor(Math.random() * 350);
     setTimeout(async () => {
@@ -1635,7 +1665,6 @@ const API = {
     }, jitter);
   });
 
-  // Sambung ulang Realtime & cek antrean offline saat aplikasi dibuka lagi dari background HP
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && navigator.onLine !== false) {
       const jitter = 200 + Math.floor(Math.random() * 400);
