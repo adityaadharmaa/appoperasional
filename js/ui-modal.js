@@ -160,14 +160,12 @@ async function gantiPeriode() {
   const sel = $('periode').value;
   const sudahAda = typeof API.isPeriodCached === 'function' ? API.isPeriodCached(TAHUN, sel) : false;
 
-  // Jalur instan (0 ms): data bulan sudah tersedia di memori/prefetch
   if (sudahAda || !DB) {
     render();
     jadwalkanPrefetchTetangga(TAHUN, sel);
     return;
   }
 
-  // Jalur jaringan dengan efek redup sementara
   setPeriodeLoading(true);
   try {
     await API.ensurePeriod(TAHUN, sel, false);
@@ -288,8 +286,23 @@ function renderGoalsEditor() {
 function tambahGoalRow() { editGoals.push({ n: '', t: 0, d: '', orig: '' }); renderGoalsEditor(); }
 function hapusGoalRow(i) { editGoals.splice(i, 1); renderGoalsEditor(); }
 
+function pastikanInputLibur() {
+  if ($('setLibur') || !$('setTarget')) return;
+  const wrap = document.createElement('div');
+  wrap.className = 'mt-2';
+  wrap.innerHTML =
+    '<label class="lbl block mb-1">🏖️ Rencana hari libur / bulan</label>' +
+    '<input id="setLibur" type="number" min="0" max="28" inputmode="numeric" class="inp" placeholder="0 (contoh: 4 hari)">' +
+    '<p class="text-[10px] text-slate-400 mt-0.5">Target harian otomatis dibagi ke sisa hari kerja efektif setelah dikurangi jatah libur.</p>';
+  const targetParent = $('setTarget').parentElement;
+  if (targetParent && targetParent.parentElement) {
+    targetParent.parentElement.insertBefore(wrap, targetParent.nextSibling);
+  }
+}
+
 function bukaSet() {
-  const s = (DB && DB.set) || { bills: [], budgets: {}, energi: {} };
+  const s = (DB && DB.set) || { bills: [], budgets: {}, energi: {}, libur: 0 };
+  pastikanInputLibur();
   $('setNama').value = s.nama || 'Bli Gede';
   $('setEmail').value = s.email || (USER && USER.email) || '';
   $('setJadwal').value = (s.jadwal || []).filter(x => !lunas(x)).map(x => x.n + ' ' + x.d.slice(8) + '/' + x.d.slice(5, 7) + '/' + x.d.slice(0, 4) + ' ' + x.a).join('\n');
@@ -298,7 +311,9 @@ function bukaSet() {
   $('setBud').innerHTML = BJ.map((j, i) => '<div><span class="text-[10px] text-slate-500">' + j + '</span><input id="bj' + i + '" type="number" class="inp" value="' + ((s.budgets || {})[j] || '') + '"></div>').join('');
   const e = s.energi || {};
   $('setEnergi').innerHTML = BBM.concat(CHG).map((j, i) => '<div><span class="text-[10px] text-slate-500">' + j + '</span><input id="se' + i + '" type="number" class="inp" placeholder="Rp" value="' + (e[j] || '') + '"></div>').join('');
-  $('setTarget').value = s.target || ''; $('modalSet').classList.remove('hidden'); $('modalSet').classList.add('flex');
+  $('setTarget').value = s.target || '';
+  if ($('setLibur')) $('setLibur').value = s.libur || '';
+  $('modalSet').classList.remove('hidden'); $('modalSet').classList.add('flex');
 }
 function tutupSet() { $('modalSet').classList.add('hidden'); $('modalSet').classList.remove('flex'); }
 
@@ -317,6 +332,7 @@ async function simpanSet() {
     if (g.orig && g.orig !== nama) renames.push({ old: g.orig, neu: nama });
   });
 
+  const liburVal = $('setLibur') ? Math.min(28, Math.max(0, Math.round(+$('setLibur').value || 0))) : ((DB && DB.set && DB.set.libur) || 0);
   const J = parseJadwal();
   try {
     for (const rn of renames) {
@@ -331,7 +347,8 @@ async function simpanSet() {
       goals: { list: cleanGoals },
       energi: energi,
       jadwal: J.list,
-      target: +$('setTarget').value || 0
+      target: +$('setTarget').value || 0,
+      libur: liburVal
     });
     if (!r.ok) throw new Error(r.error);
     toast(J.salah ? 'Tersimpan, ' + J.salah + ' baris jadwal diabaikan (format salah)' : 'Pengaturan tersimpan ✅', !!J.salah);
