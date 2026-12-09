@@ -698,6 +698,7 @@ const API = {
     if (evt === 'INSERT' || evt === 'UPDATE') {
       const r = payload.new;
       if (!r || r.id == null) return;
+      if (r.user_id && USER && r.user_id !== USER.id) return;
       const mapped = mapTxRow(r);
       const ym = mapped.d.slice(0, 7);
 
@@ -719,6 +720,7 @@ const API = {
     } else if (evt === 'DELETE') {
       const oldRow = payload.old;
       if (!oldRow || oldRow.id == null) return;
+      if (oldRow.user_id && USER && oldRow.user_id !== USER.id) return;
       const existing = TX_STORE[String(oldRow.id)];
       delete TX_STORE[String(oldRow.id)];
 
@@ -736,6 +738,7 @@ const API = {
   function handleSettingsChange(payload) {
     const r = payload.new;
     if (!r || !DB) return;
+    if (r.user_id && USER && r.user_id !== USER.id) return;
     const isRemote = Date.now() - LAST_LOCAL_MUTATION > 1800;
     if (r.settings) DB.set = Object.assign({}, SET_DEFAULT, r.settings);
     if (r.timer !== undefined) DB.timer = Number(r.timer || 0);
@@ -765,7 +768,7 @@ const API = {
       .channel('dash-live-' + USER.id)
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'transactions', filter: 'user_id=eq.' + USER.id },
+        { event: '*', schema: 'public', table: 'transactions' },
         handleTransactionChange
       )
       .on(
