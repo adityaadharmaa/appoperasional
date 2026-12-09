@@ -254,6 +254,7 @@ function buatBucketAkumulator() {
     jamG: Array(24).fill(0),
     jamTrip: Array(24).fill(0),
     jamDurasi: Array(24).fill(0),
+    jamTx: Array.from({ length: 24 }, () => []),
     jamLoggedCount: 0,
     _tripEntries: [],
     _jamEntries: []
@@ -276,7 +277,7 @@ function parseRentangWaktuKet(ket) {
 
 function parseJamTunggalKet(ket) {
   const s = String(ket || '');
-  const m = s.match(/(?:Jam|Pukul|Pk\.?)\s*(\d{1,2})[:.](\d{2})/i);
+  const m = s.match(/(?:Jam|Pukul|Pk\.?)\s*(\d{1,2})[:.\-](\d{2})(?!\s*[-/.]\d)/i);
   if (!m) return null;
   const h1 = +m[1], min1 = +m[2];
   if (h1 > 23 || min1 > 59) return null;
@@ -290,6 +291,23 @@ function isHourInWindow(h, sMin, eMin) {
     return hEnd > sMin && hStart < eMin;
   }
   return (hEnd > sMin && hStart < 1440) || (hStart < (eMin - 1440));
+}
+
+function expandWindowsToHours(wins) {
+  const hours = [];
+  const seen = new Set();
+  for (let w = 0; w < wins.length; w++) {
+    const sMin = wins[w].sMin;
+    const eMin = wins[w].eMin;
+    for (let cur = sMin; cur < eMin; cur += 60) {
+      const h = Math.floor((cur % 1440) / 60);
+      if (!seen.has(h)) {
+        seen.add(h);
+        hours.push(h);
+      }
+    }
+  }
+  return hours;
 }
 
 function tambahDurasiKeRentangMenit(jamDurasi, sMin, eMin) {
@@ -307,15 +325,68 @@ function tambahDurasiKeRentangMenit(jamDurasi, sMin, eMin) {
 
 function distribusikanTripDanJam(acc) {
   const trips = acc._tripEntries || [];
+
+  // 1. Deteksi kelompok input rapel per (tanggal + jam input) untuk trip tanpa jam eksplisit
+  const batchGroups = {};
+  for (let i = 0; i < trips.length; i++) {
+    const tr = trips[i];
+    if (tr.explicitRange || tr.explicitHour !== null) continue;
+    if (tr.h >= 0 && tr.h < 24) {
+      const gk = tr.d + '|' + tr.h;
+      (batchGroups[gk] || (batchGroups[gk] = [])).push(i);
+    }
+  }
+
+  const autoSpreadMap = {};
+  Object.keys(batchGroups).forEach(gk => {
+    const idxs = batchGroups[gk];
+    const firstTr = trips[idxs[0]];
+    const rawH = firstTr.h;
+    const isNightRapel = rawH >= 20 || rawH <= 1;
+
+    // Anggap rapel jika >= 4 trip di jam yang sama, atau >= 3 trip pada jam rapel malam (20:00-01:59)
+    if (idxs.length < 4 && !(isNightRapel && idxs.length >= 3)) return;
+
+    const dayInfo = acc.hari[firstTr.d];
+    let targetHours = [];
+
+    if (dayInfo && dayInfo.explicitWindows && dayInfo.explicitWindows.length > 0) {
+      targetHours = expandWindowsToHours(dayInfo.explicitWindows);
+    } else if (dayInfo && dayInfo.jam >= 1) {
+      const span = Math.min(14, Math.max(2, Math.round(dayInfo.jam)));
+      const endH = rawH;
+      const startH = endH >= 6 ? Math.max(6, endH - span + 1) : Math.max(0, endH - span + 1);
+      for (let h = startH; h <= endH; h++) targetHours.push(h);
+    } else {
+      const span = Math.min(10, Math.max(3, Math.ceil(idxs.length * 0.75)));
+      const endH = rawH;
+      const startH = endH >= 6 ? Math.max(6, endH - span + 1) : Math.max(0, endH - span + 1);
+      for (let h = startH; h <= endH; h++) targetHours.push(h);
+    }
+
+    if (targetHours.length > 1) {
+      const orderedIdxs = idxs.slice().reverse();
+      orderedIdxs.forEach((tripIdx, pos) => {
+        const slot = Math.min(targetHours.length - 1, Math.floor((pos * targetHours.length) / orderedIdxs.length));
+        autoSpreadMap[tripIdx] = targetHours[slot];
+      });
+    }
+  });
+
+  // 2. Pemetaan setiap trip ke jam efektif
   for (let i = 0; i < trips.length; i++) {
     const tr = trips[i];
     const dayInfo = acc.hari[tr.d];
     let effH = tr.h;
+    let isAutoSpread = false;
 
-    if (tr.explicitHour !== null) {
-      effH = tr.explicitHour;
-    } else if (tr.explicitRange) {
+    if (tr.explicitRange) {
       effH = Math.floor((tr.explicitRange.sMin % 1440) / 60);
+    } else if (tr.explicitHour !== null) {
+      effH = tr.explicitHour;
+    } else if (Object.prototype.hasOwnProperty.call(autoSpreadMap, i)) {
+      effH = autoSpreadMap[i];
+      isAutoSpread = true;
     } else if (dayInfo && dayInfo.explicitWindows && dayInfo.explicitWindows.length > 0 && effH >= 0 && effH < 24) {
       const wins = dayInfo.explicitWindows;
       const insideAny = wins.some(w => isHourInWindow(effH, w.sMin, w.eMin));
@@ -328,18 +399,24 @@ function distribusikanTripDanJam(acc) {
       acc.jamG[effH] += tr.n;
       if (!tr.isTip) acc.jamTrip[effH]++;
       acc.jamLoggedCount++;
+      acc.jamTx[effH].push({
+        tx: tr.tx,
+        effH: effH,
+        autoSpread: isAutoSpread,
+        explicit: !!(tr.explicitRange || tr.explicitHour !== null)
+      });
       if (dayInfo) dayInfo.tripHours.push(effH);
     }
   }
   delete acc._tripEntries;
 
+  // 3. Pemetaan durasi Jam On-Bid ke slot 24 jam
   const entries = acc._jamEntries || [];
   for (let i = 0; i < entries.length; i++) {
     const item = entries[i];
     const dur = item.n;
     if (!(dur > 0)) continue;
 
-    // 1. Prioritas utama: label eksplisit Timer / rentang jam
     if (item.explicitRange) {
       const sMin = item.explicitRange.sMin;
       const eMin = item.explicitRange.eMin;
@@ -354,7 +431,6 @@ function distribusikanTripDanJam(acc) {
       continue;
     }
 
-    // 2. Input manual tanpa keterangan jam: petakan ke rentang trip pertama s/d terakhir
     const dayInfo = acc.hari[item.d];
     const th = dayInfo && Array.isArray(dayInfo.tripHours) ? dayInfo.tripHours : [];
     const durMin = Math.min(1440, dur * 60);
@@ -381,7 +457,6 @@ function distribusikanTripDanJam(acc) {
         tambahDurasiKeRentangMenit(acc.jamDurasi, sMin, eMin);
       }
     } else if (item.h >= 0 && item.h < 24) {
-      // 3. Hari tanpa trip tercatat (nihil order): hitung mundur dari jam input
       const endMin = (item.h + 1) * 60;
       const startMin = Math.max(0, endMin - durMin);
       tambahDurasiKeRentangMenit(acc.jamDurasi, startMin, endMin);
@@ -407,6 +482,7 @@ function akumulasiTransaksiKeBucket(acc, t, energiMap) {
         h.trips++;
       }
       acc._tripEntries.push({
+        tx: t,
         d: t.d,
         n: t.n,
         isTip: isTip,
@@ -526,6 +602,7 @@ function finalisasiBucket(a) {
     perJam: a.jamG,
     perJamDurasi: a.jamDurasi,
     perJamTrip: a.jamTrip,
+    perJamTx: a.jamTx,
     loggedCount: a.jamLoggedCount,
     totalLoggedG: totalLoggedG,
     top3: topJamList.slice(0, 3),
@@ -552,7 +629,8 @@ let RINGKAS_CACHE = { key: '', annual: null, bulan: [] };
 function getSinglePassTahun() {
   const energiMap = (DB && DB.set && DB.set.energi) || {};
   const first = ALL[0], last = ALL[ALL.length - 1];
-  const key = TAHUN + '|' + ALL.length + '|' +
+  const sig = ALL.reduce((s, t) => s + (Number(t.n) || 0) + (t.ket ? t.ket.length : 0), 0);
+  const key = TAHUN + '|' + ALL.length + '|' + sig + '|' +
     (first ? first.row + ':' + first.d + ':' + first.n + ':' + first.j : '') + '|' +
     (last ? last.row + ':' + last.d + ':' + last.n : '') + '|' +
     JSON.stringify(energiMap);
