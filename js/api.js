@@ -133,6 +133,7 @@ async function keluar() {
   USER = null;
   DB = null;
   resetTxCache();
+  if (typeof resetDompetRpcCache === 'function') resetDompetRpcCache();
   try {
     localStorage.removeItem('dash_cache_v2');
     localStorage.removeItem('dash_cache_v1');
@@ -142,6 +143,7 @@ async function keluar() {
   $('auth').classList.remove('hidden');
   toast('Anda telah keluar.');
 }
+
 
 // ===== TUJUAN TABUNGAN BAWAAN =====
 const DEFAULT_GOALS = [
@@ -295,7 +297,7 @@ const API = {
     }
     return semua.filter(r => r.tanggal).map(mapTxRow);
   },
-  async load(selPeriode, forceReset) {
+async load(selPeriode, forceReset) {
     const client = initSupabase();
     if (!client) throw new Error('Konfigurasi config.js belum diisi.');
     if (!USER) {
@@ -306,16 +308,17 @@ const API = {
     const sel = selPeriode || ($('periode') ? $('periode').value : BULAN[new Date().getMonth()]);
     if (forceReset) resetTxCache();
 
-    const [rpcStats, setRes] = await Promise.all([
+    const [rpcStats, setRes, walletRes] = await Promise.all([
       this.loadStats(TAHUN),
       client.from('user_settings').select('settings,timer').eq('user_id', USER.id).maybeSingle(),
+      client.rpc('get_wallet_balances').then(r => r.error ? null : r.data).catch(() => null),
       this.ensurePeriod(TAHUN, sel, false)
     ]);
 
     const warnSet = !!setRes.error;
     const st = setRes.data || null;
     const set = Object.assign({}, SET_DEFAULT, (st && st.settings) || {});
-    return {ok:true, tx:ALL, sewa:{}, set:set, timer:st ? Number(st.timer || 0) : 0, warnSet:warnSet, rpcStats:rpcStats};
+    return {ok:true, tx:ALL, sewa:{}, set:set, timer:st ? Number(st.timer || 0) : 0, warnSet:warnSet, rpcStats:rpcStats, rpcWallets:walletRes};
   },
   async add(f) {
     const {error} = await sb.from('transactions').insert([baris_(f)]);
