@@ -1,13 +1,16 @@
 // ===== KOMPONEN VISUAL & GRAFIK =====
 const singkat = n => { const a = Math.abs(n); if (a >= 1e6) return (n / 1e6).toFixed(2).replace(/\.?0+$/, '').replace('.', ',') + 'jt'; if (a >= 1e3) return Math.round(n / 1e3) + 'rb'; return String(Math.round(n)); };
 
-function chart(vals, labs, warna) {
+function chart(vals, labs, warna, hiIdxSet) {
   const W = 320, H = 100, n = vals.length, vert = n > 7, T = vert ? 34 : 16, mx = Math.max.apply(null, vals.concat([1])), bw = W / n;
   return '<svg viewBox="0 0 ' + W + ' ' + (T + H + 16) + '" class="w-full">' + vals.map((v, i) => {
     const h = Math.max(v / mx * H, 2), y = T + H - h, cx = i * bw + bw / 2;
-    const t = v > 0 ? (vert ? '<text transform="translate(' + (cx + 3) + ' ' + (y - 3) + ') rotate(-90)" font-size="9" font-weight="700" fill="#065f46">' + singkat(v) + '</text>'
-      : '<text x="' + cx + '" y="' + (y - 4) + '" font-size="10" font-weight="700" text-anchor="middle" fill="#065f46">' + singkat(v) + '</text>') : '';
-    return '<rect x="' + (i * bw + 1) + '" y="' + y + '" width="' + Math.max(bw - 2, 1) + '" height="' + h + '" rx="2" fill="' + (v > 0 ? warna : '#e2ebe6') + '"/>' + t +
+    const isHi = hiIdxSet && hiIdxSet.has(i);
+    const fill = v > 0 ? (isHi ? '#059669' : warna) : '#e2ebe6';
+    const textFill = isHi ? '#047857' : '#065f46';
+    const t = v > 0 ? (vert ? '<text transform="translate(' + (cx + 3) + ' ' + (y - 3) + ') rotate(-90)" font-size="9" font-weight="700" fill="' + textFill + '">' + singkat(v) + '</text>'
+      : '<text x="' + cx + '" y="' + (y - 4) + '" font-size="10" font-weight="700" text-anchor="middle" fill="' + textFill + '">' + singkat(v) + '</text>') : '';
+    return '<rect x="' + (i * bw + 1) + '" y="' + y + '" width="' + Math.max(bw - 2, 1) + '" height="' + h + '" rx="2" fill="' + fill + '"/>' + t +
       (labs[i] ? '<text x="' + cx + '" y="' + (T + H + 12) + '" font-size="9" text-anchor="middle" fill="#6b7c75">' + labs[i] + '</text>' : '');
   }).join('') + '</svg>';
 }
@@ -21,8 +24,7 @@ function platformCard(sel) {
   const gList = inP.filter(t => t.k === 'GrabCar');
   const oList = inP.filter(t => t.k === 'GoCar');
   const gr = hitung(gList), go = hitung(oList);
-  const tripCnt = L => L.filter(t => t.j === 'Pendapatan Kotor' && !/tip/i.test(t.ket)).length;
-  const tGr = tripCnt(gList), tGo = tripCnt(oList);
+  const tGr = gr.trips, tGo = go.trips;
   const totG = gr.g + go.g;
 
   if (!totG && !tGr && !tGo) {
@@ -134,7 +136,7 @@ function renderTabContent(n, rCache) {
     simulasi();
   } else if (n === 'analisis') {
     const kp = komposisi(r), mg = mingguan(r);
-    $('analisis').innerHTML = tren12BulanCard() + platformCard(sel) + (ann ? '' : kalenderCard(sel, r) + kalenderKeluarCard(sel) + bandingCard(sel) + anggaranCard(r)) +
+    $('analisis').innerHTML = tren12BulanCard() + jamCard(sel, r) + platformCard(sel) + (ann ? '' : kalenderCard(sel, r) + kalenderKeluarCard(sel) + bandingCard(sel) + anggaranCard(r)) +
       sec('⚡ Efisiensi operasional', 'Periode: ' + (ann ? 'satu tahun' : sel), grid([
         ['Bersih / jam on-bid', rp(r.rateJam), 'Bersih ÷ jam on-bid', 'text-emerald-700'], ['Bensin / KM', rp(r.bensinKm), 'Bensin ÷ KM'],
         ['Hasil bersih / KM', rp(r.hasilKm), 'Bersih ÷ KM'], ['Konsumsi BBM', r.liter > 0 ? r.kmL.toFixed(1) + ' KM/L' : '-', r.liter > 0 ? 'Isi jumlah liter agar akurat' : 'Tidak ada pembelian BBM'],
@@ -144,7 +146,7 @@ function renderTabContent(n, rCache) {
         ['Jarak terjauh', r.topKm ? tgl(r.topKm.d) : '-', r.topKm ? kmFmt(r.topKm.v) : ''], ['Rata-rata jam/hari', jamFmt(r.aktif ? r.jam / r.aktif : 0), 'Per hari narik']])) +
       sec('🧾 Ke mana uang pergi', 'Total pengeluaran ' + rp(kp.tot), kp.html) +
       sec('📅 Rata-rata bersih per hari', 'Hari tersibuk: ' + mg.top, mg.svg) +
-      energiCard(sel) + jamCard();
+      energiCard(sel);
   }
   TAB_DIRTY[n] = false;
 }
@@ -166,7 +168,8 @@ function render() {
   const tg = ann ? targetTahun() : targetBulan(BULAN.indexOf(sel), TAHUN), pct = tg > 0 ? r.net / tg * 100 : 0;
   $('tgtLbl').textContent = 'Target ' + (TARGET_MANUAL > 0 ? '' : 'realistis ') + (ann ? 'tahunan ' : 'bulanan ') + rp(tg);
   const rin = (TARGET_MANUAL > 0 || ann) ? null : targetRinci(BULAN.indexOf(sel), TAHUN);
-  $('tgtNote').innerHTML = TARGET_MANUAL > 0 ? 'Target manual dari ⚙️ Pengaturan.' : ann ? 'Jumlah target realistis 12 bulan. Atur manual di ⚙️ Pengaturan.' : '<b>Target realistis</b> = belanja pribadi rata-rata ' + rp(rin.p) + ' + cuci/servis ' + rp(rin.cs) + ' + cicilan bulan ini ' + rp(rin.cic) + ' + cadangan 10% ' + rp(rin.cad) + (rin.pm ? ' − pendapatan lain tercatat ' + rp(rin.pm) : '') + '. Dengan bersih sebesar ini, sisa ditabung tidak minus.' + (rin.min ? ' Batas minimal Rp1.000.000 dipakai karena kebutuhan bulan ini lebih kecil.' : '');
+  const liburInfo = (!ann && (DB.set && DB.set.libur > 0)) ? ' · Jatah libur: <b>' + DB.set.libur + ' hari/bln</b>' : '';
+  $('tgtNote').innerHTML = (TARGET_MANUAL > 0 ? 'Target manual dari ⚙️ Pengaturan.' : ann ? 'Jumlah target realistis 12 bulan. Atur manual di ⚙️ Pengaturan.' : '<b>Target realistis</b> = belanja pribadi rata-rata ' + rp(rin.p) + ' + cuci/servis ' + rp(rin.cs) + ' + cicilan bulan ini ' + rp(rin.cic) + ' + cadangan 10% ' + rp(rin.cad) + (rin.pm ? ' − pendapatan lain tercatat ' + rp(rin.pm) : '') + '. Dengan bersih sebesar ini, sisa ditabung tidak minus.' + (rin.min ? ' Batas minimal Rp1.000.000 dipakai karena kebutuhan bulan ini lebih kecil.' : '')) + liburInfo;
   $('tgtPct').textContent = pct.toFixed(1) + '%';
   $('tgtBar').style.width = Math.min(Math.max(pct, 0), 100) + '%';
   const sisaT = Math.max(0, tg - r.net); let cells, chip = null;
@@ -174,8 +177,12 @@ function render() {
     const aktif = BULAN.filter(b => netBulan(b) > 0), gb = aktif.reduce((b, x) => netBulan(x) > (b ? netBulan(b) : 0) ? x : b, null);
     cells = [['Sisa target', rp(sisaT)], ['Rata-rata/bulan', rp(aktif.length ? r.net / aktif.length : 0)], ['Bulan gacor', gb || '-']];
   } else {
-    const k = konteks(sel), proy = k.lewat ? r.net / k.lewat * k.n : 0;
-    cells = [['Sisa target', rp(sisaT)], [k.sisa ? 'Minimal/hari (' + k.sisa + ' hr)' : 'Sisa hari', k.sisa ? rp(sisaT / k.sisa) : '0'], ['Proyeksi akhir bulan', rp(k.sisa ? proy : r.net)]];
+    const k = konteks(sel);
+    const hariKerjaLewat = k.liburPlan > 0 ? Math.max(0, k.lewat - k.liburTerpakai) : k.lewat;
+    const proy = hariKerjaLewat > 0 ? (r.net / hariKerjaLewat) * (k.liburPlan > 0 ? k.totalKerja : k.n) : 0;
+    const lblSisa = k.sisa === 0 ? 'Sisa hari' : (k.liburPlan > 0 ? 'Min/hr (' + k.sisaKerja + ' hr kerja)' : 'Minimal/hari (' + k.sisa + ' hr)');
+    const valSisa = k.sisa === 0 ? '0' : (k.sisaKerja > 0 ? rp(sisaT / k.sisaKerja) : (sisaT > 0 ? rp(sisaT) : 'Rp0'));
+    cells = [['Sisa target', rp(sisaT)], [lblSisa, valSisa], ['Proyeksi akhir bulan', rp(k.sisa ? proy : r.net)]];
     if (r.net >= tg) chip = ['Target tercapai ✓', 'bg-emerald-100 text-emerald-700'];
     else if (k.sisa === 0 && k.lewat) chip = ['Di bawah target', 'bg-rose-100 text-rose-700'];
     else if (k.lewat) chip = proy >= tg ? ['On track', 'bg-emerald-100 text-emerald-700'] : ['Di bawah target', 'bg-amber-100 text-amber-700'];
@@ -249,7 +256,6 @@ function tab(n) {
   window.scrollTo(0, 0);
 }
 
-
 // ===== NOTIFIKASI, PERBANDINGAN, INPUT CEPAT & TIMER =====
 function tagihanList() {
   const n = new Date(), t0 = new Date(n.getFullYear(), n.getMonth(), n.getDate());
@@ -282,10 +288,18 @@ function notif(r, ann) {
 }
 
 const dl = (a, b, naik) => { if (!b) return ''; const p = (a - b) / Math.abs(b) * 100, ok = (a >= b) === !!naik; return '<span class="font-bold ' + (ok ? 'text-emerald-600' : 'text-rose-600') + '">' + (a >= b ? '▲' : '▼') + ' ' + Math.abs(Math.round(p)) + '%</span>'; };
-function bandingHero(sel) { const d = bandingData(sel); return d.b.net ? ' · ' + dl(d.a.net, d.b.net, 1) + ' vs ' + d.nama : ''; }
+function bandingHero(sel) {
+  const d = bandingData(sel);
+  if (!d.b.net) return '';
+  const lbl = d.isMtd ? '1–' + d.mtdDay + ' ' + d.nama.slice(0, 3) : d.nama;
+  return ' · ' + dl(d.a.net, d.b.net, 1) + ' vs ' + lbl;
+}
 function bandingCard(sel) {
   const d = bandingData(sel), a = d.a, b = d.b, R = [['Hasil bersih',a.net,b.net,1,rp], ['Pendapatan kotor',a.g,b.g,1,rp], ['Belanja pribadi',a.pribadi,b.pribadi,0,rp], ['Bensin',a.bensin,b.bensin,0,rp], ['Jarak',a.km,b.km,1,kmFmt], ['Jam on-bid',a.jam,b.jam,1,jamFmt]];
-  return sec('📊 Dibanding bulan lalu', 'Angka dalam kurung = ' + d.nama, R.map(x => '<div class="flex justify-between items-center py-1.5 text-xs border-b border-slate-100 last:border-0"><span class="font-semibold">' + x[0] + '</span><span class="text-right"><b>' + x[4](x[1]) + '</b> <span class="text-slate-400">(' + x[4](x[2]) + ')</span> ' + dl(x[1], x[2], x[3]) + '</span></div>').join(''));
+  const sub = d.isMtd
+    ? 'Perbandingan adil tgl 1–' + d.mtdDay + ' vs 1–' + d.mtdDay + ' ' + d.nama + ' (sebulan penuh ' + d.nama + ': ' + rp(d.bFull.net) + ')'
+    : 'Angka dalam kurung = ' + d.nama;
+  return sec('📊 Dibanding bulan lalu', sub, R.map(x => '<div class="flex justify-between items-center py-1.5 text-xs border-b border-slate-100 last:border-0"><span class="font-semibold">' + x[0] + '</span><span class="text-right"><b>' + x[4](x[1]) + '</b> <span class="text-slate-400">(' + x[4](x[2]) + ')</span> ' + dl(x[1], x[2], x[3]) + '</span></div>').join(''));
 }
 
 function renderTimer() {
@@ -357,13 +371,20 @@ async function trip(tip) {
 function renderHariIni() {
   const now = new Date(), h = iso(now), n = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
   const a = hitung(ALL.filter(t => t.d === h)), b = hitung(ALL.filter(t => t.d.slice(0, 7) === h.slice(0, 7)));
-  const sisaHari = n - now.getDate() + 1, perHari = Math.max(0, targetBulan(now.getMonth(), now.getFullYear()) - (b.net - a.net)) / sisaHari, kurang = Math.max(0, perHari - a.net), pct = perHari > 0 ? Math.min(100, Math.max(0, a.net / perHari * 100)) : 100;
+  const k = konteks(BULAN[now.getMonth()]);
+  const sisaKalender = n - now.getDate() + 1;
+  const sisaHariKerja = k.liburPlan > 0 ? Math.max(1, sisaKalender - k.sisaLibur) : sisaKalender;
+  const perHari = Math.max(0, targetBulan(now.getMonth(), now.getFullYear()) - (b.net - a.net)) / sisaHariKerja;
+  const kurang = Math.max(0, perHari - a.net), pct = perHari > 0 ? Math.min(100, Math.max(0, a.net / perHari * 100)) : 100;
   const chip = perHari <= 0 ? ['Target bulan aman ✓', 'bg-emerald-100 text-emerald-700'] : kurang ? ['Kurang ' + rp(kurang), 'bg-amber-100 text-amber-700'] : ['Target harian tercapai ✓', 'bg-emerald-100 text-emerald-700'];
+  const ketHari = k.liburPlan > 0
+    ? 'butuh ' + rp(perHari) + '/hari kerja (' + sisaHariKerja + ' hr kerja tersisa, sisa jatah libur ' + k.sisaLibur + ' hr)'
+    : 'butuh ' + rp(perHari) + '/hari (' + sisaKalender + ' hari tersisa, termasuk hari ini)';
   $('hariIni').innerHTML = '<div class="flex justify-between items-center gap-2"><span class="lbl">📆 Hari ini · ' + HARI[now.getDay()] + ', ' + tgl(h) + '</span><span class="text-[10px] font-bold px-2.5 py-0.5 rounded-full ' + chip[1] + '">' + chip[0] + '</span></div>' +
     '<p class="text-2xl font-extrabold text-emerald-700 mt-1">' + rp(a.net) + '</p>' +
     '<p class="text-xs text-slate-500">Kotor ' + rp(a.g) + ' · ' + jumlahTrip(h) + ' trip' + (a.jam ? ' · ' + jamFmt(a.jam) + ' · ' + rp(a.net / a.jam) + '/jam' : '') + '</p>' +
     '<div class="h-2 bg-slate-100 rounded-full overflow-hidden mt-3"><div class="h-full bg-emerald-500 rounded-full" style="width:' + pct + '%"></div></div>' +
-    '<p class="text-[11px] text-slate-500 mt-1.5">Agar target bulan ' + rp(targetBulan(now.getMonth(), now.getFullYear())) + ' tercapai: ' + (perHari > 0 ? 'butuh ' + rp(perHari) + '/hari (' + sisaHari + ' hari tersisa, termasuk hari ini)' : 'target sudah terlampaui') + '</p>';
+    '<p class="text-[11px] text-slate-500 mt-1.5">Agar target bulan ' + rp(targetBulan(now.getMonth(), now.getFullYear())) + ' tercapai: ' + (perHari > 0 ? ketHari : 'target sudah terlampaui') + '</p>';
 }
 
 function toggleDarkMode() {
