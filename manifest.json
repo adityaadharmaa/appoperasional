@@ -1,15 +1,19 @@
 {
-  "name": "Dashboard Operasional Driver",
+  "name": "Dashboard Operasional",
   "short_name": "Operasional",
-  "start_url": "/",
+  "description": "Catatan keuangan dan operasional harian",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
-  "background_color": "#064e3b",
-  "theme_color": "#064e3b",
+  "orientation": "portrait",
+  "background_color": "#f8fafc",
+  "theme_color": "#065f46",
   "icons": [
     {
-      "src": "https://cdn-icons-png.flaticon.com/512/3097/3097180.png",
-      "sizes": "512x512",
-      "type": "image/png"
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
     }
   ]
 }
