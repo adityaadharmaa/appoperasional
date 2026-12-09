@@ -269,7 +269,6 @@ function releaseOfflineLock() {
 
 async function insertTxIdempotent(client, payload) {
   if (payload.client_uid) {
-    // Upsert atomik pada client_uid: jika baris sudah ada di PostgreSQL, otomatis diabaikan (tidak pernah double)
     const { data, error } = await client
       .from('transactions')
       .upsert([payload], { onConflict: 'client_uid', ignoreDuplicates: true })
@@ -295,13 +294,6 @@ async function insertTxIdempotent(client, payload) {
       return { data: existing.data || null, error: null, duplicateIgnored: true };
     }
 
-    // Jika schema cache PostgREST belum mengenali client_uid, coba insert biasa sekali
-    if (String(error.message || '').includes('client_uid')) {
-      const fallbackPayload = Object.assign({}, payload);
-      delete fallbackPayload.client_uid;
-      return await client.from('transactions').insert([fallbackPayload]).select('*').single();
-    }
-
     return { data: null, error: error };
   }
 
@@ -312,25 +304,28 @@ window.getOfflineQueueCount = function () {
   return getOfflineQueue().length;
 };
 
-function enqueueOfflineOp(op, args) {
+function enqueueOfflineOp(op, args, forcedId) {
   const q = getOfflineQueue();
+  const qId = forcedId || ('q_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7));
   q.push({
-    id: 'q_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+    id: qId,
     ts: Date.now(),
     op: op,
     args: args
   });
   setOfflineQueue(q);
   saveOfflineSnapshot();
+  return qId;
 }
 
 function saveOfflineSnapshot(extra) {
   try {
     if (!USER) return;
     const prev = readOfflineSnapshot() || {};
+    const serverOnlyTx = (ALL || []).filter(t => t && !t._offline && !String(t.row).startsWith('offline_'));
     const snap = {
       user: { id: USER.id, email: USER.email || '' },
-      tx: ALL || [],
+      tx: serverOnlyTx,
       loadedYm: Array.from(LOADED_YM || []),
       set: (extra && extra.set) || (DB && DB.set) || prev.set || SET_DEFAULT,
       timer: extra && extra.timer !== undefined ? extra.timer : (DB ? Number(DB.timer || 0) : (prev.timer || 0)),
@@ -355,14 +350,33 @@ function applyOfflineQueueOptimistically(baseSet, baseTimer) {
   const q = getOfflineQueue();
   let setObj = Object.assign({}, SET_DEFAULT, baseSet || {});
   let timerVal = Number(baseTimer || 0);
+  const serverRows = Object.values(TX_STORE).filter(t => t && !t._offline && !String(t.row).startsWith('offline_'));
+  const validQueue = [];
 
   for (const item of q) {
     if (!item || hasSyncedOfflineId(item.id)) continue;
+
+    if (item.op === 'add' && item.args && item.args.f) {
+      const f = item.args.f;
+      const dStr = String(f.tanggal || iso(new Date())).slice(0, 10);
+      const alreadyOnServer = serverRows.some(sr =>
+        (sr.uid && sr.uid === item.id) ||
+        (sr.d === dStr && sr.k === (f.kategori || 'Pribadi') && sr.j === (f.jenis || 'Pengeluaran Lainnya') && sr.ket === (f.keterangan || '') && Number(sr.n) === Number(f.nominal))
+      );
+      if (alreadyOnServer) {
+        markSyncedOfflineId(item.id);
+        continue;
+      }
+    }
+
+    validQueue.push(item);
     const a = item.args || {};
+
     if (item.op === 'add' && a.f) {
       const dStr = String(a.f.tanggal || iso(new Date())).slice(0, 10);
       TX_STORE[String(a.tempId)] = {
         row: a.tempId,
+        uid: item.id,
         d: dStr,
         k: a.f.kategori || 'Pribadi',
         j: a.f.jenis || 'Pengeluaran Lainnya',
@@ -401,6 +415,7 @@ function applyOfflineQueueOptimistically(baseSet, baseTimer) {
       const tglMulai = iso(mulai);
       TX_STORE[String(a.tempId)] = {
         row: a.tempId,
+        uid: item.id,
         d: tglMulai,
         k: 'GrabCar',
         j: 'Jam On-Bid',
@@ -417,6 +432,7 @@ function applyOfflineQueueOptimistically(baseSet, baseTimer) {
         x.t = a.tempId;
         TX_STORE[String(a.tempId)] = {
           row: a.tempId,
+          uid: item.id,
           d: a.tglBayar,
           k: /^sewa/i.test(x.n) ? 'GrabCar' : 'Pribadi',
           j: /^sewa/i.test(x.n) ? 'Sewa Mobil' : 'Tagihan / Cicilan',
@@ -434,6 +450,10 @@ function applyOfflineQueueOptimistically(baseSet, baseTimer) {
         delete x.t;
       }
     }
+  }
+
+  if (validQueue.length !== q.length) {
+    setOfflineQueue(validQueue);
   }
 
   syncAllFromStore();
@@ -635,9 +655,8 @@ window.flushOfflineQueue = async function (silentReload) {
         if (isNetworkError(err)) {
           break;
         }
-        console.warn('[OfflineQueue] Melewati item gagal:', item, err);
-        markSyncedOfflineId(item.id);
-        removeOfflineQueueItemById(item.id);
+        console.warn('[OfflineQueue] Gagal kirim item (akan dicoba ulang):', item, err);
+        break;
       }
     }
 
@@ -735,6 +754,7 @@ function mapTxRow(r) {
   const c = r.created_at ? new Date(r.created_at) : null;
   return {
     row: r.id,
+    uid: r.client_uid || null,
     d: dStr,
     k: r.kategori || 'Pribadi',
     j: r.jenis || 'Pengeluaran Lainnya',
@@ -1008,9 +1028,11 @@ const API = {
     const payload = baris_(f);
 
     const simpanOffline = () => {
+      const qId = 'q_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
       const tempId = 'offline_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5);
       TX_STORE[tempId] = {
         row: tempId,
+        uid: qId,
         d: payload.tanggal,
         k: payload.kategori,
         j: payload.jenis,
@@ -1021,7 +1043,7 @@ const API = {
       };
       LOADED_YM.add(payload.tanggal.slice(0, 7));
       syncAllFromStore();
-      enqueueOfflineOp('add', { f: Object.assign({}, f), tempId: tempId });
+      enqueueOfflineOp('add', { f: Object.assign({}, f), tempId: tempId }, qId);
       toast('📴 Offline: Disimpan lokal & otomatis dikirim saat online');
       return { ok: true, offline: true };
     };
@@ -1251,9 +1273,11 @@ const API = {
     const tglMulai = iso(mulai);
 
     const simpanOffline = () => {
+      const qId = 'q_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
       const tempId = 'offline_' + Date.now();
       TX_STORE[tempId] = {
         row: tempId,
+        uid: qId,
         d: tglMulai,
         k: 'GrabCar',
         j: 'Jam On-Bid',
@@ -1265,7 +1289,7 @@ const API = {
       LOADED_YM.add(tglMulai.slice(0, 7));
       syncAllFromStore();
       if (DB) DB.timer = 0;
-      enqueueOfflineOp('tSelesai', { mulaiTs: t, selesaiTs: selesai.getTime(), tempId: tempId });
+      enqueueOfflineOp('tSelesai', { mulaiTs: t, selesaiTs: selesai.getTime(), tempId: tempId }, qId);
       toast('📴 Offline: Jam On-Bid disimpan lokal');
       return { ok: true, jam: jam, offline: true };
     };
@@ -1307,12 +1331,14 @@ const API = {
     const tglBayar = iso(new Date());
 
     const simpanOffline = () => {
+      const qId = 'q_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
       const tempId = 'offline_' + Date.now();
       x.p = 1;
       x.t = tempId;
       if (DB) DB.set = s;
       TX_STORE[tempId] = {
         row: tempId,
+        uid: qId,
         d: tglBayar,
         k: /^sewa/i.test(x.n) ? 'GrabCar' : 'Pribadi',
         j: /^sewa/i.test(x.n) ? 'Sewa Mobil' : 'Tagihan / Cicilan',
@@ -1323,7 +1349,7 @@ const API = {
       };
       LOADED_YM.add(tglBayar.slice(0, 7));
       syncAllFromStore();
-      enqueueOfflineOp('bayar', { idx: idx, targetWid: targetWid, tglBayar: tglBayar, tempId: tempId });
+      enqueueOfflineOp('bayar', { idx: idx, targetWid: targetWid, tglBayar: tglBayar, tempId: tempId }, qId);
       toast('📴 Offline: Pembayaran cicilan disimpan lokal');
       return { ok: true, offline: true };
     };
@@ -1449,7 +1475,7 @@ const API = {
 
     const { data, error } = await client
       .from('transactions')
-      .select('id, tanggal, kategori, jenis, keterangan, nominal, created_at')
+      .select('id, tanggal, kategori, jenis, keterangan, nominal, created_at, client_uid')
       .gte('tanggal', startDate)
       .lt('tanggal', endDate)
       .order('tanggal', { ascending: false })
@@ -1566,6 +1592,14 @@ const API = {
       if (r.user_id && USER && r.user_id !== USER.id) return;
       const mapped = mapTxRow(r);
       const ym = mapped.d.slice(0, 7);
+
+      if (mapped.uid) {
+        Object.keys(TX_STORE).forEach(k => {
+          if (String(k).startsWith('offline_') && TX_STORE[k] && TX_STORE[k].uid === mapped.uid) {
+            delete TX_STORE[k];
+          }
+        });
+      }
 
       if (payload.old && payload.old.tanggal) {
         const oldYm = String(payload.old.tanggal).slice(0, 7);
