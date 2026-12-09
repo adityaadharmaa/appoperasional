@@ -122,7 +122,7 @@ function tujuanCard(r) {
 
 function setor(n) { openModal(); $('kategori').value = 'Tabungan'; isiOpsiTabungan(); $('jenis').value = 'Setor ' + n; ubahJenis(true); }
 
-// ===== KALENDER, TREN 12 BULAN, ENERGI & WAWASAN =====
+// ===== KALENDER, TREN 12 BULAN, ENERGI & JAM GACOR =====
 let hariPilihK = null;
 function pilihHariK(k) { hariPilihK = hariPilihK === k ? null : k; render(); }
 function kalenderKeluarCard(sel) {
@@ -311,15 +311,91 @@ function energiCard(sel) {
   return sec('⛽ BBM dan ⚡ listrik', 'Per jenis. Isi jumlah liter atau kWh saat mencatat untuk melihat harga per liter atau kWh.', R.length ? R.map(x => '<div class="flex justify-between items-center text-xs py-1.5 border-b border-slate-100 last:border-0"><span><b>' + esc(x.k) + '</b><br><span class="text-slate-400">' + x.c + ' kali' + (x.q ? ' · ' + (Math.round(x.q * 10) / 10).toLocaleString('id-ID') + ' ' + x.sat : '') + '</span></span><span class="text-right"><b>' + rp(x.rp) + '</b>' + (x.q ? '<br><span class="text-[10px] text-slate-400">' + rp(x.rq / x.q) + '/' + x.sat + '</span>' : '') + '</span></div>').join('') : '<p class="text-xs text-slate-400">Belum ada catatan bensin atau charging pada periode ini.</p>');
 }
 
-function jamCard() {
-  const sel = $('periode').value, v = Array(24).fill(0); let n = 0;
-  TX.filter(t => t.j === 'Pendapatan Kotor' && t.h >= 0 && (sel === 'ANNUAL' || bulanDari(t) === sel)).forEach(t => { v[t.h] += t.n; n++; });
-  const top = v.map((x, i) => [i, x]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 3);
-  return sec('⏰ Jam paling gacor', 'Dari jam pencatatan pendapatan di hari yang sama (makin cepat dicatat, makin akurat)', n ? '<p class="text-xs mb-2">Teratas: ' + top.map(x => '<b>' + pad(x[0]) + ':00</b> (' + singkat(x[1]) + ')').join(' · ') + '</p>' + chart(v, v.map((_, i) => i % 3 === 0 ? pad(i) : ''), '#0ea5e9') : '<p class="text-xs text-slate-400">Belum cukup data untuk periode ini.</p>');
+// ===== ANALISIS JAM GACOR & EFISIENSI PER JAM =====
+function jamCard(sel, rCache) {
+  const curSel = sel || $('periode').value;
+  const r = rCache || ringkas(curSel);
+  const ja = r.jamAnalisis;
+
+  if (!ja || !ja.loggedCount) {
+    return sec(
+      '⏰ Analisis jam gacor & efisiensi',
+      'Catat trip langsung setelah selesai & gunakan Timer On-Bid untuk melihat jam dan blok waktu paling menguntungkan.',
+      '<p class="text-xs text-slate-400 py-2">Belum cukup data jam transaksi untuk periode ini.</p>'
+    );
+  }
+
+  const top1 = ja.top3[0];
+  const bestBlok = ja.bestBlok;
+  const hiSet = new Set(ja.top3.map(x => x.jam));
+
+  // Ringkasan 3 Metrik Utama
+  const kpiMini =
+    '<div class="grid grid-cols-3 gap-2 mb-3">' +
+      '<div class="bg-emerald-50 border border-emerald-100 rounded-xl p-2.5">' +
+        '<p class="text-[10px] font-semibold text-emerald-800">🔥 Puncak Jam</p>' +
+        '<p class="text-sm font-extrabold text-emerald-700 mt-0.5">' + (top1 ? pad(top1.jam) + ':00' : '-') + '</p>' +
+        '<p class="text-[9.5px] text-emerald-700/80 truncate">' + (top1 ? singkat(top1.g) + ' · ' + top1.trips + ' trip' : '-') + '</p>' +
+      '</div>' +
+      '<div class="bg-sky-50 border border-sky-100 rounded-xl p-2.5">' +
+        '<p class="text-[10px] font-semibold text-sky-800">🕒 Blok Terbaik</p>' +
+        '<p class="text-sm font-extrabold text-sky-700 mt-0.5">' + (bestBlok ? bestBlok.ikon + ' ' + bestBlok.nama : '-') + '</p>' +
+        '<p class="text-[9.5px] text-sky-700/80 truncate">' + (bestBlok ? (bestBlok.rpJam > 0 ? singkat(bestBlok.rpJam) + '/jam' : Math.round(bestBlok.pct) + '% omzet') : '-') + '</p>' +
+      '</div>' +
+      '<div class="bg-slate-50 border border-slate-100 rounded-xl p-2.5">' +
+        '<p class="text-[10px] font-semibold text-slate-600">⚡ Efisiensi / Jam</p>' +
+        '<p class="text-sm font-extrabold text-slate-800 mt-0.5">' + (r.jam > 0 ? singkat(r.rateJam) : '-') + '</p>' +
+        '<p class="text-[9.5px] text-slate-500 truncate">' + (r.jam > 0 ? ja.tripPerJam.toFixed(1) + ' trip/jam' : 'Nyalakan timer') + '</p>' +
+      '</div>' +
+    '</div>';
+
+  // Top 3 Jam Teratas
+  const topChips = ja.top3.length
+    ? '<p class="text-[11px] text-slate-600 mb-2">Top 3 jam terlaris: ' + ja.top3.map(x =>
+        '<span class="inline-block bg-emerald-50 text-emerald-800 font-bold px-2 py-0.5 rounded-md mr-1">' +
+          pad(x.jam) + ':00 (' + singkat(x.g) + (x.rpJam > 0 ? ' · ' + singkat(x.rpJam) + '/jam' : '') + ')' +
+        '</span>'
+      ).join('') + '</p>'
+    : '';
+
+  // Breakdown 4 Blok Waktu
+  const maxBlokG = Math.max.apply(null, [1].concat(ja.blok.map(b => b.g)));
+  const blokHtml = '<div class="mt-3 pt-3 border-t border-slate-100 space-y-2.5">' +
+    '<p class="text-[11px] font-bold text-slate-600">Performa per Blok Waktu</p>' +
+    ja.blok.map(b => {
+      const wPct = b.g > 0 ? Math.max(4, Math.round(b.g / maxBlokG * 100)) : 0;
+      const isTopBlok = bestBlok && bestBlok.id === b.id;
+      const metricRight = b.rpJam > 0
+        ? '<span class="text-emerald-700 font-extrabold">' + rp(b.rpJam) + '/jam</span>'
+        : (b.trips > 0 ? '<span class="text-slate-600 font-bold">' + rp(b.rpTrip) + '/trip</span>' : '');
+      return '<div>' +
+        '<div class="flex justify-between items-center text-xs">' +
+          '<span class="font-semibold">' + b.ikon + ' ' + b.nama + ' <span class="text-[10px] text-slate-400 font-normal">(' + b.rentang + ')</span>' + (isTopBlok ? ' <span class="text-[9px] font-bold bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded">Gacor</span>' : '') + '</span>' +
+          '<span class="text-right font-bold">' + rp(b.g) + ' <span class="text-slate-400 font-medium text-[10px]">(' + Math.round(b.pct) + '%)</span></span>' +
+        '</div>' +
+        '<div class="h-1.5 bg-slate-100 rounded-full mt-1 overflow-hidden">' +
+          '<div class="h-full rounded-full ' + (isTopBlok ? 'bg-emerald-500' : 'bg-sky-400') + '" style="width:' + wPct + '%"></div>' +
+        '</div>' +
+        '<div class="flex justify-between text-[10px] text-slate-500 mt-0.5">' +
+          '<span>' + b.trips + ' trip' + (b.durasi >= 0.25 ? ' · ' + jamFmt(b.durasi) + ' on-bid' : '') + '</span>' +
+          '<span>' + metricRight + '</span>' +
+        '</div>' +
+      '</div>';
+    }).join('') +
+  '</div>';
+
+  return sec(
+    '⏰ Analisis jam gacor & efisiensi',
+    'Distribusi pendapatan 24 jam & efisiensi Rp/jam per blok waktu (hijau = Top 3 jam terlaris).',
+    kpiMini + topChips + chart(ja.perJam, ja.perJam.map((_, i) => i % 3 === 0 ? pad(i) : ''), '#0ea5e9', hiSet) + blokHtml
+  );
 }
 
 function gamifikasiCard(sel, r) {
-  const ann = sel === 'ANNUAL', now = new Date(), mi = ann ? now.getMonth() : BULAN.indexOf(sel), ym = TAHUN + '-' + pad(mi + 1), tH = targetBulan(now.getMonth(), now.getFullYear()) / 20, hari = hitung(ALL).hari;
+  const ann = sel === 'ANNUAL', now = new Date(), mi = ann ? now.getMonth() : BULAN.indexOf(sel), ym = TAHUN + '-' + pad(mi + 1);
+  const liburPlan = Math.max(0, Number(DB && DB.set && DB.set.libur) || 0);
+  const pembagiHari = liburPlan > 0 ? Math.max(1, new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - liburPlan) : 20;
+  const tH = targetBulan(now.getMonth(), now.getFullYear()) / pembagiHari, hari = hitung(ALL).hari;
   const ok = d => hari[d] && hari[d].g > 0 && hari[d].g - hari[d].o >= tH, ds = Object.keys(hari).filter(ok).sort();
   let maks = 0, run = 0, prev = null;
   ds.forEach(d => { run = (prev && (new Date(d + 'T00:00:00') - new Date(prev + 'T00:00:00')) / 864e5 === 1) ? run + 1 : 1; if (run > maks) maks = run; prev = d; });
@@ -340,10 +416,15 @@ function wawasanCard(sel, r, ann) {
   const o = [];
   if (!ann) {
     const d = bandingData(sel), a = d.a, b = d.b;
-    if (a.km > 20 && b.km > 20 && (a.bensin + a.charging) > 0 && (b.bensin + b.charging) > 0) { const x = (a.bensin + a.charging) / a.km, y = (b.bensin + b.charging) / b.km, p = (x - y) / y * 100; if (Math.abs(p) >= 5) o.push('⛽ Biaya energi per KM <b>' + (p > 0 ? 'naik ' : 'turun ') + Math.abs(Math.round(p)) + '%</b> dibanding ' + d.nama + ' (' + rp(x) + ' vs ' + rp(y) + ')'); }
-    if (a.jam > 3 && b.jam > 3 && b.net > 0) { const x = a.net / a.jam, y = b.net / b.jam, p = (x - y) / y * 100; if (Math.abs(p) >= 5) o.push('⏱️ Bersih per jam <b>' + (p > 0 ? 'naik ' : 'turun ') + Math.abs(Math.round(p)) + '%</b> dibanding ' + d.nama + ' (' + rp(x) + ' vs ' + rp(y) + ')'); }
+    const vsLbl = d.isMtd ? '1–' + d.mtdDay + ' ' + d.nama : d.nama;
+    if (a.km > 20 && b.km > 20 && (a.bensin + a.charging) > 0 && (b.bensin + b.charging) > 0) { const x = (a.bensin + a.charging) / a.km, y = (b.bensin + b.charging) / b.km, p = (x - y) / y * 100; if (Math.abs(p) >= 5) o.push('⛽ Biaya energi per KM <b>' + (p > 0 ? 'naik ' : 'turun ') + Math.abs(Math.round(p)) + '%</b> dibanding ' + vsLbl + ' (' + rp(x) + ' vs ' + rp(y) + ')'); }
+    if (a.jam > 3 && b.jam > 3 && b.net > 0) { const x = a.net / a.jam, y = b.net / b.jam, p = (x - y) / y * 100; if (Math.abs(p) >= 5) o.push('⏱️ Bersih per jam <b>' + (p > 0 ? 'naik ' : 'turun ') + Math.abs(Math.round(p)) + '%</b> dibanding ' + vsLbl + ' (' + rp(x) + ' vs ' + rp(y) + ')'); }
   }
   const mg = mingguan(r); if (r.aktif >= 3 && mg.top !== '-') o.push('📅 Hari paling menguntungkan: <b>' + mg.top + '</b>');
+  if (r.jamAnalisis && r.jamAnalisis.bestBlok && r.jamAnalisis.loggedCount >= 3) {
+    const bb = r.jamAnalisis.bestBlok;
+    o.push('⏰ Blok waktu paling gacor: <b>' + bb.ikon + ' ' + bb.nama + ' (' + bb.rentang + ')</b> · ' + (bb.rpJam > 0 ? rp(bb.rpJam) + '/jam' : Math.round(bb.pct) + '% pendapatan'));
+  }
   let w = null;
   TX.filter(t => (ann || bulanDari(t) === sel) && (t.k === 'GrabCar' || t.k === 'GoCar') && ['Bensin','Charging / Listrik','Parkir','Tol / Bandara','Komisi','Iuran / Fee Vendor'].indexOf(t.j) >= 0).forEach(t => { const h = r.hari[t.d]; if (h && h.g > 0) { const p = t.n / h.g; if (p >= .2 && (!w || p > w.p)) w = {t:t, p:p}; } });
   if (w) o.push('💸 ' + esc(w.t.j) + ' ' + rp(w.t.n) + (ketBersih(w.t) ? ' (' + esc(ketBersih(w.t)) + ')' : '') + ' memotong <b>' + Math.round(w.p * 100) + '%</b> pendapatan kotor ' + tgl(w.t.d));
