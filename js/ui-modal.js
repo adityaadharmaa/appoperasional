@@ -1,9 +1,53 @@
 // ===== GUARD DOM HELPER =====
 window.$ = window.$ || (id => document.getElementById(id));
 
-// ===== SINKRONISASI DATA PER BULAN, CACHE & NAVIGASI WAKTU =====
+// ===== SINKRONISASI DATA PER BULAN, PREFETCH, CACHE & NAVIGASI WAKTU =====
 const CACHE_KEY = 'dash_cache_v2';
 let PERIODE_SEQ = 0;
+let PREFETCH_TIMER = null;
+
+function setPeriodeLoading(isLoading) {
+  const scopeAll = (typeof DOMPET_SCOPE !== 'undefined' && DOMPET_SCOPE === 'all');
+  const targets = ['summaryBox', 'riwayatBox', 'analisisBox', 'cicilanBox'];
+  if (!scopeAll) {
+    targets.push('dompetBox', 'dompetTabBox');
+  }
+  targets.forEach(id => {
+    const el = $(id);
+    if (!el) return;
+    el.style.transition = 'opacity 150ms ease';
+    el.style.opacity = isLoading ? '0.5' : '1';
+    el.style.pointerEvents = isLoading ? 'none' : '';
+  });
+}
+
+function jadwalkanPrefetchTetangga(tahun, sel) {
+  if (PREFETCH_TIMER) clearTimeout(PREFETCH_TIMER);
+  PREFETCH_TIMER = setTimeout(async () => {
+    if (!DB || !USER || typeof API.prefetchPeriod !== 'function') return;
+    const y = Number(tahun) || TAHUN;
+    const kandidat = [];
+
+    if (sel === 'ANNUAL') {
+      const curBln = BULAN[new Date().getMonth()];
+      kandidat.push({ y: y, b: curBln });
+    } else {
+      const idx = BULAN.indexOf(sel);
+      if (idx > 0) {
+        kandidat.push({ y: y, b: BULAN[idx - 1] });
+      } else if (idx === 0) {
+        kandidat.push({ y: y - 1, b: 'Desember' });
+      }
+      const now = new Date();
+      kandidat.push({ y: now.getFullYear(), b: BULAN[now.getMonth()] });
+    }
+
+    for (const item of kandidat) {
+      await API.prefetchPeriod(item.y, item.b);
+    }
+    simpanCacheLokal(DB);
+  }, 150);
+}
 
 function terapkanData(res) {
   DB = res;
@@ -21,6 +65,9 @@ function terapkanData(res) {
   syncAllFromStore();
   if ($('auth')) $('auth').classList.add('hidden');
   pasangTahun();
+
+  const curSel = $('periode') ? $('periode').value : BULAN[new Date().getMonth()];
+  jadwalkanPrefetchTetangga(TAHUN, curSel);
 }
 
 function simpanCacheLokal(res) {
@@ -84,7 +131,10 @@ async function gantiTahun() {
   const seq = ++PERIODE_SEQ;
   TAHUN = +$('tahun').value;
   const sel = $('periode').value;
+  const sudahAda = typeof API.isPeriodCached === 'function' ? API.isPeriodCached(TAHUN, sel) : false;
+
   if (DB) {
+    if (!sudahAda) setPeriodeLoading(true);
     try {
       const [st] = await Promise.all([
         API.loadStats(TAHUN),
@@ -95,27 +145,42 @@ async function gantiTahun() {
       simpanCacheLokal(DB);
     } catch (e) {
       if (seq === PERIODE_SEQ) toast('Gagal memuat tahun ' + TAHUN + ': ' + e.message, true);
+    } finally {
+      if (seq === PERIODE_SEQ) setPeriodeLoading(false);
     }
   }
   if (seq !== PERIODE_SEQ) return;
   TX = ALL.filter(t => +t.d.slice(0, 4) === TAHUN);
   render();
+  jadwalkanPrefetchTetangga(TAHUN, sel);
 }
 
 async function gantiPeriode() {
   const seq = ++PERIODE_SEQ;
   const sel = $('periode').value;
-  if (DB) {
-    try {
-      await API.ensurePeriod(TAHUN, sel, false);
-      if (seq !== PERIODE_SEQ) return;
-      simpanCacheLokal(DB);
-    } catch (e) {
-      if (seq === PERIODE_SEQ) toast('Gagal memuat periode: ' + e.message, true);
-    }
+  const sudahAda = typeof API.isPeriodCached === 'function' ? API.isPeriodCached(TAHUN, sel) : false;
+
+  // Jalur instan (0 ms): data bulan sudah tersedia di memori/prefetch
+  if (sudahAda || !DB) {
+    render();
+    jadwalkanPrefetchTetangga(TAHUN, sel);
+    return;
+  }
+
+  // Jalur jaringan dengan efek redup sementara
+  setPeriodeLoading(true);
+  try {
+    await API.ensurePeriod(TAHUN, sel, false);
+    if (seq !== PERIODE_SEQ) return;
+    simpanCacheLokal(DB);
+  } catch (e) {
+    if (seq === PERIODE_SEQ) toast('Gagal memuat periode: ' + e.message, true);
+  } finally {
+    if (seq === PERIODE_SEQ) setPeriodeLoading(false);
   }
   if (seq !== PERIODE_SEQ) return;
   render();
+  jadwalkanPrefetchTetangga(TAHUN, sel);
 }
 
 // ===== MODAL TRANSAKSI =====
@@ -180,15 +245,15 @@ async function simpan(e) {
   const noMet = (jVal === 'Jarak (KM)' || jVal === 'Jam On-Bid' || jVal === 'Tarik Tunai ATM' || jVal === 'Setor Tunai ke Bank' || jVal === 'Transfer Dompet');
   const metVal = noMet ? '' : ($('metodeVal') ? $('metodeVal').value : walletPrimaryId());
   const f = {
-    tanggal:$('tanggal').value,
-    kategori:$('kategori').value,
-    jenis:jVal,
-    keterangan:gabungKet($('keterangan').value, $('tamu').value, $('energiBox').classList.contains('hidden') ? '' : $('energiPilih').value, $('energiBox').classList.contains('hidden') ? 0 : $('energiQty').value, jVal, metVal),
-    nominal:$('nominal').value
+    tanggal: $('tanggal').value,
+    kategori: $('kategori').value,
+    jenis: jVal,
+    keterangan: gabungKet($('keterangan').value, $('tamu').value, $('energiBox').classList.contains('hidden') ? '' : $('energiPilih').value, $('energiBox').classList.contains('hidden') ? 0 : $('energiQty').value, jVal, metVal),
+    nominal: $('nominal').value
   };
   try {
     const t = (editRow !== null) ? ALL.find(x => String(x.row) === String(editRow)) : null;
-    const r = t ? await API.edit(editRow, {j:t.j, n:t.n}, f) : await API.add(f);
+    const r = t ? await API.edit(editRow, { j: t.j, n: t.n }, f) : await API.add(f);
     if (!r.ok) throw new Error(r.error);
     toast(t ? 'Perubahan tersimpan ✅' : 'Tersimpan ✅'); closeModal();
     $('keterangan').value = ''; $('nominal').value = ''; $('tamu').value = ''; $('energiQty').value = '';
@@ -220,15 +285,15 @@ function renderGoalsEditor() {
     '</div>'
   ).join('') : '<p class="text-[11px] text-slate-400">Belum ada tujuan tabungan. Ketuk <b>+ Tambah</b> di atas.</p>';
 }
-function tambahGoalRow() { editGoals.push({n:'', t:0, d:'', orig:''}); renderGoalsEditor(); }
+function tambahGoalRow() { editGoals.push({ n: '', t: 0, d: '', orig: '' }); renderGoalsEditor(); }
 function hapusGoalRow(i) { editGoals.splice(i, 1); renderGoalsEditor(); }
 
 function bukaSet() {
-  const s = (DB && DB.set) || {bills:[], budgets:{}, energi:{}};
+  const s = (DB && DB.set) || { bills: [], budgets: {}, energi: {} };
   $('setNama').value = s.nama || 'Bli Gede';
   $('setEmail').value = s.email || (USER && USER.email) || '';
   $('setJadwal').value = (s.jadwal || []).filter(x => !lunas(x)).map(x => x.n + ' ' + x.d.slice(8) + '/' + x.d.slice(5, 7) + '/' + x.d.slice(0, 4) + ' ' + x.a).join('\n');
-  editGoals = getGoalList().map(x => ({n:x.n, t:+x.t || 0, d:x.d || '', orig:x.n}));
+  editGoals = getGoalList().map(x => ({ n: x.n, t: +x.t || 0, d: x.d || '', orig: x.n }));
   renderGoalsEditor();
   $('setBud').innerHTML = BJ.map((j, i) => '<div><span class="text-[10px] text-slate-500">' + j + '</span><input id="bj' + i + '" type="number" class="inp" value="' + ((s.budgets || {})[j] || '') + '"></div>').join('');
   const e = s.energi || {};
@@ -248,25 +313,25 @@ async function simpanSet() {
   editGoals.forEach(g => {
     const nama = String(g.n || '').trim();
     if (!nama) return;
-    cleanGoals.push({n:nama, t:Math.max(0, +g.t || 0), d:/^\d{4}-\d{2}-\d{2}$/.test(g.d) ? g.d : ''});
-    if (g.orig && g.orig !== nama) renames.push({old:g.orig, neu:nama});
+    cleanGoals.push({ n: nama, t: Math.max(0, +g.t || 0), d: /^\d{4}-\d{2}-\d{2}$/.test(g.d) ? g.d : '' });
+    if (g.orig && g.orig !== nama) renames.push({ old: g.orig, neu: nama });
   });
 
   const J = parseJadwal();
   try {
     for (const rn of renames) {
-      await sb.from('transactions').update({jenis:'Setor ' + rn.neu}).eq('user_id', USER.id).eq('jenis', 'Setor ' + rn.old);
-      await sb.from('transactions').update({jenis:'Tarik ' + rn.neu}).eq('user_id', USER.id).eq('jenis', 'Tarik ' + rn.old);
+      await sb.from('transactions').update({ jenis: 'Setor ' + rn.neu }).eq('user_id', USER.id).eq('jenis', 'Setor ' + rn.old);
+      await sb.from('transactions').update({ jenis: 'Tarik ' + rn.neu }).eq('user_id', USER.id).eq('jenis', 'Tarik ' + rn.old);
     }
     const r = await API.set({
-      nama:$('setNama').value.trim() || 'Bli Gede',
-      email:$('setEmail').value.trim(),
-      bills:bills,
-      budgets:budgets,
-      goals:{list:cleanGoals},
-      energi:energi,
-      jadwal:J.list,
-      target:+$('setTarget').value || 0
+      nama: $('setNama').value.trim() || 'Bli Gede',
+      email: $('setEmail').value.trim(),
+      bills: bills,
+      budgets: budgets,
+      goals: { list: cleanGoals },
+      energi: energi,
+      jadwal: J.list,
+      target: +$('setTarget').value || 0
     });
     if (!r.ok) throw new Error(r.error);
     toast(J.salah ? 'Tersimpan, ' + J.salah + ' baris jadwal diabaikan (format salah)' : 'Pengaturan tersimpan ✅', !!J.salah);
@@ -312,7 +377,7 @@ async function unduhCSV() {
     const semua = await API.loadAllForExport();
     const q = s => '"' + String(s).replace(/"/g, '""') + '"';
     const baris = ['tanggal,kategori,jenis,keterangan,nominal'].concat(semua.map(t => [t.d, q(t.k), q(t.j), q(t.ket), t.n].join(',')));
-    const blob = new Blob(['\ufeff' + baris.join('\n')], {type:'text/csv;charset=utf-8;'});
+    const blob = new Blob(['\ufeff' + baris.join('\n')], { type: 'text/csv;charset=utf-8;' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'cadangan-operasional-' + iso(new Date()).replace(/-/g, '') + '.csv'; a.click();
     toast('Cadangan CSV (' + semua.length + ' data) diunduh ✅');
   } catch (er) {
