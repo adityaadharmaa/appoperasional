@@ -133,6 +133,7 @@ async function keluar() {
   USER = null;
   DB = null;
   resetTxCache();
+  if (typeof clearMonthTransactionCache === 'function') clearMonthTransactionCache();
   if (typeof resetDompetRpcCache === 'function') resetDompetRpcCache();
   try {
     localStorage.removeItem('dash_cache_v2');
@@ -143,7 +144,6 @@ async function keluar() {
   $('auth').classList.remove('hidden');
   toast('Anda telah keluar.');
 }
-
 
 // ===== TUJUAN TABUNGAN BAWAAN =====
 const DEFAULT_GOALS = [
@@ -166,6 +166,53 @@ let LOADED_YM = new Set();
 function resetTxCache() {
   TX_STORE = {};
   LOADED_YM = new Set();
+}
+
+function normalizeWalletRows(data) {
+  if (!Array.isArray(data)) return null;
+  return data.map(row => ({
+    id: row.id,
+    n: row.n,
+    tipe: row.tipe,
+    awal: Number(row.awal || 0),
+    totalIn: Number(row.total_in ?? row.totalIn ?? 0),
+    totalOut: Number(row.total_out ?? row.totalOut ?? 0),
+    balance: Number(row.balance || 0)
+  }));
+}
+
+function syncWalletState(normalizedWallets) {
+  if (!normalizedWallets) return null;
+  if (DB) DB.rpcWallets = normalizedWallets;
+  window.appState = window.appState || {};
+  window.appState.rpcWalletBalances = normalizedWallets;
+  return normalizedWallets;
+}
+
+function invalidateTxByDates(...dates) {
+  let validYmFound = false;
+  dates.forEach(d => {
+    if (!d) return;
+    const ym = String(d).slice(0, 7);
+    if (/^\d{4}-\d{2}$/.test(ym)) {
+      LOADED_YM.delete(ym);
+      if (typeof clearMonthTransactionCache === 'function') {
+        clearMonthTransactionCache(+ym.slice(0, 4), +ym.slice(5, 7));
+      }
+      validYmFound = true;
+    }
+  });
+
+  if (!validYmFound) {
+    resetTxCache();
+    if (typeof clearMonthTransactionCache === 'function') clearMonthTransactionCache();
+  } else {
+    Object.keys(TX_STORE).forEach(id => {
+      const ym = String(TX_STORE[id].d || '').slice(0, 7);
+      if (!LOADED_YM.has(ym)) delete TX_STORE[id];
+    });
+    syncAllFromStore();
+  }
 }
 
 function mapTxRow(r) {
@@ -197,10 +244,12 @@ function daftarYmDibutuhkan(tahun, sel) {
   if (sel === 'ANNUAL') {
     for (let m = 1; m <= 12; m++) need.add(tahun + '-' + pad(m));
   } else {
-    const idx = Math.max(0, BULAN.indexOf(sel));
-    need.add(tahun + '-' + pad(idx + 1));
-    const prevY = idx === 0 ? tahun - 1 : tahun;
-    const prevM = idx === 0 ? 12 : idx;
+    const cleanSel = String(sel || '').trim().toLowerCase();
+    const idx = BULAN.findIndex(b => b.toLowerCase() === cleanSel);
+    const safeIdx = idx >= 0 ? idx : now.getMonth();
+    need.add(tahun + '-' + pad(safeIdx + 1));
+    const prevY = safeIdx === 0 ? tahun - 1 : tahun;
+    const prevM = safeIdx === 0 ? 12 : safeIdx;
     need.add(prevY + '-' + pad(prevM));
   }
   return Array.from(need).sort();
@@ -219,8 +268,25 @@ const API = {
     try {
       const {data, error} = await sb.rpc('get_dashboard_stats', { p_tahun: tahun });
       if (!error && data && data.ok) return data;
-    } catch (e) {}
+    } catch (e) {
+      console.warn('[API.loadStats] Gagal memuat stats RPC:', e);
+    }
     return null;
+  },
+  async loadWallets() {
+    const client = initSupabase();
+    if (!client) return null;
+    try {
+      const {data, error} = await client.rpc('get_wallet_balances');
+      if (error) {
+        console.warn('[API.loadWallets] RPC get_wallet_balances error:', error.message || error);
+        return null;
+      }
+      return syncWalletState(normalizeWalletRows(data));
+    } catch (e) {
+      console.warn('[API.loadWallets] Exception:', e);
+      return null;
+    }
   },
   async fetchRange(startDate, endDate) {
     let semua = [], off = 0;
@@ -251,7 +317,6 @@ const API = {
       return;
     }
 
-    // Kelompokkan bulan yang berurutan menjadi satu rentang kueri agar hemat request
     const ranges = [];
     for (const ym of missing) {
       const [yy, mm] = ym.split('-').map(Number);
@@ -297,7 +362,7 @@ const API = {
     }
     return semua.filter(r => r.tanggal).map(mapTxRow);
   },
-async load(selPeriode, forceReset) {
+  async load(selPeriode, forceReset) {
     const client = initSupabase();
     if (!client) throw new Error('Konfigurasi config.js belum diisi.');
     if (!USER) {
@@ -306,87 +371,159 @@ async load(selPeriode, forceReset) {
       USER = session.user;
     }
     const sel = selPeriode || ($('periode') ? $('periode').value : BULAN[new Date().getMonth()]);
-    if (forceReset) resetTxCache();
+    if (forceReset) {
+      resetTxCache();
+      if (typeof clearMonthTransactionCache === 'function') clearMonthTransactionCache();
+    }
 
-    const [rpcStats, setRes, walletRes] = await Promise.all([
+    const [rpcStats, setRes, rpcWallets] = await Promise.all([
       this.loadStats(TAHUN),
       client.from('user_settings').select('settings,timer').eq('user_id', USER.id).maybeSingle(),
-      client.rpc('get_wallet_balances').then(r => r.error ? null : r.data).catch(() => null),
+      this.loadWallets(),
       this.ensurePeriod(TAHUN, sel, false)
     ]);
 
     const warnSet = !!setRes.error;
     const st = setRes.data || null;
     const set = Object.assign({}, SET_DEFAULT, (st && st.settings) || {});
-    return {ok:true, tx:ALL, sewa:{}, set:set, timer:st ? Number(st.timer || 0) : 0, warnSet:warnSet, rpcStats:rpcStats, rpcWallets:walletRes};
+    return {ok:true, tx:ALL, sewa:{}, set:set, timer:st ? Number(st.timer || 0) : 0, warnSet:warnSet, rpcStats:rpcStats, rpcWallets:rpcWallets};
   },
   async add(f) {
-    const {error} = await sb.from('transactions').insert([baris_(f)]);
+    const payload = baris_(f);
+    const {data, error} = await sb.from('transactions').insert([payload]).select('*').single();
     if (error) throw error;
+    if (data && data.id != null) {
+      const mapped = mapTxRow(data);
+      const ym = mapped.d.slice(0, 7);
+      if (LOADED_YM.has(ym)) {
+        TX_STORE[String(mapped.row)] = mapped;
+        syncAllFromStore();
+      }
+      if (typeof clearMonthTransactionCache === 'function') {
+        clearMonthTransactionCache(+ym.slice(0, 4), +ym.slice(5, 7));
+      }
+    } else {
+      invalidateTxByDates(payload.tanggal);
+    }
+    await this.loadWallets();
     return {ok:true};
   },
   async edit(row, lama, f) {
     const b = baris_(f); delete b.user_id;
-    const {error} = await sb.from('transactions').update(b).eq('id', row);
+    const oldTx = TX_STORE[String(row)];
+    const {data, error} = await sb.from('transactions').update(b).eq('id', row).select('*').single();
     if (error) throw error;
+    invalidateTxByDates(oldTx && oldTx.d, lama && lama.d, b.tanggal);
+    if (data && data.id != null) {
+      const mapped = mapTxRow(data);
+      if (LOADED_YM.has(mapped.d.slice(0, 7))) {
+        TX_STORE[String(mapped.row)] = mapped;
+        syncAllFromStore();
+      }
+    }
+    await this.loadWallets();
     return {ok:true};
   },
   async del(row) {
+    const oldTx = TX_STORE[String(row)];
     const {error} = await sb.from('transactions').delete().eq('id', row);
     if (error) throw error;
+    delete TX_STORE[String(row)];
+    if (oldTx && oldTx.d && typeof clearMonthTransactionCache === 'function') {
+      const ym = oldTx.d.slice(0, 7);
+      clearMonthTransactionCache(+ym.slice(0, 4), +ym.slice(5, 7));
+    }
+    syncAllFromStore();
+    await this.loadWallets();
     return {ok:true};
   },
   async set(x) {
     const s = Object.assign({}, DB.set, x);
     const {error} = await sb.from('user_settings').upsert({user_id:USER.id, settings:s, timer:DB.timer || 0, updated_at:new Date().toISOString()});
     if (error) throw error;
+    if (DB) DB.set = s;
     return {ok:true};
   },
   async tMulai() {
     if (DB.timer) return {ok:true};
-    const {error} = await sb.from('user_settings').upsert({user_id:USER.id, settings:DB.set || SET_DEFAULT, timer:Date.now(), updated_at:new Date().toISOString()});
+    const nowTs = Date.now();
+    const {error} = await sb.from('user_settings').upsert({user_id:USER.id, settings:DB.set || SET_DEFAULT, timer:nowTs, updated_at:new Date().toISOString()});
     if (error) throw error;
+    if (DB) DB.timer = nowTs;
     return {ok:true};
   },
   async tBatal() {
     const {error} = await sb.from('user_settings').upsert({user_id:USER.id, settings:DB.set || SET_DEFAULT, timer:0, updated_at:new Date().toISOString()});
     if (error) throw error;
+    if (DB) DB.timer = 0;
     return {ok:true};
   },
   async tSelesai() {
     const t = DB.timer;
     if (!t) throw new Error('Timer belum dimulai.');
     const mulai = new Date(t), selesai = new Date(), jam = Math.round((selesai - mulai) / 36e5 * 100) / 100;
-    const {error} = await sb.from('transactions').insert([{
-      user_id:USER.id, tanggal:iso(mulai), kategori:'GrabCar', jenis:'Jam On-Bid',
+    const tglMulai = iso(mulai);
+    const {data, error} = await sb.from('transactions').insert([{
+      user_id:USER.id, tanggal:tglMulai, kategori:'GrabCar', jenis:'Jam On-Bid',
       keterangan:'Timer ' + pad(mulai.getHours()) + ':' + pad(mulai.getMinutes()) + '-' + pad(selesai.getHours()) + ':' + pad(selesai.getMinutes()), nominal:jam
-    }]);
+    }]).select('*').single();
     if (error) throw error;
-    await sb.from('user_settings').upsert({user_id:USER.id, settings:DB.set || SET_DEFAULT, timer:0, updated_at:new Date().toISOString()});
+    const {error: e2} = await sb.from('user_settings').upsert({user_id:USER.id, settings:DB.set || SET_DEFAULT, timer:0, updated_at:new Date().toISOString()});
+    if (e2) throw e2;
+    if (DB) DB.timer = 0;
+    if (data && data.id != null) {
+      const mapped = mapTxRow(data);
+      if (LOADED_YM.has(mapped.d.slice(0, 7))) {
+        TX_STORE[String(mapped.row)] = mapped;
+        syncAllFromStore();
+      }
+    } else {
+      invalidateTxByDates(tglMulai);
+    }
     return {ok:true, jam:jam};
   },
-    async bayar(idx, wid) {
+  async bayar(idx, wid) {
     const s = JSON.parse(JSON.stringify(DB.set)), x = (s.jadwal || [])[idx];
     if (!x) throw new Error('Cicilan tidak ditemukan.');
-    const targetWid = resolveWalletId(wid);
+    const targetWid = typeof resolveWalletId === 'function' ? resolveWalletId(wid) : (wid || 'cash');
+    const tglBayar = iso(new Date());
     const {data, error} = await sb.from('transactions').insert([{
-      user_id:USER.id, tanggal:iso(new Date()), kategori:/^sewa/i.test(x.n) ? 'GrabCar' : 'Pribadi',
+      user_id:USER.id, tanggal:tglBayar, kategori:/^sewa/i.test(x.n) ? 'GrabCar' : 'Pribadi',
       jenis:/^sewa/i.test(x.n) ? 'Sewa Mobil' : 'Tagihan / Cicilan',
       keterangan:'Bayar ' + x.n + ' $' + targetWid, nominal:x.a
-    }]).select('id').single();
+    }]).select('*').single();
     if (error) throw error;
     x.p = 1; x.t = data ? data.id : 0;
     const {error:e2} = await sb.from('user_settings').upsert({user_id:USER.id, settings:s, timer:DB.timer || 0, updated_at:new Date().toISOString()});
     if (e2) throw e2;
+    if (DB) DB.set = s;
+    if (data && data.id != null) {
+      const mapped = mapTxRow(data);
+      if (LOADED_YM.has(mapped.d.slice(0, 7))) {
+        TX_STORE[String(mapped.row)] = mapped;
+        syncAllFromStore();
+      }
+    } else {
+      invalidateTxByDates(tglBayar);
+    }
+    await this.loadWallets();
     return {ok:true};
   },
   async batal(idx) {
     const s = JSON.parse(JSON.stringify(DB.set)), x = (s.jadwal || [])[idx];
     if (!x || !x.p) throw new Error('Cicilan ini belum berstatus lunas.');
-    if (x.t) { await sb.from('transactions').delete().eq('id', x.t); }
+    if (x.t) {
+      const oldTx = TX_STORE[String(x.t)];
+      const {error: delErr} = await sb.from('transactions').delete().eq('id', x.t);
+      if (delErr) throw delErr;
+      delete TX_STORE[String(x.t)];
+      invalidateTxByDates(oldTx && oldTx.d);
+    }
     x.p = 0; delete x.t;
     const {error} = await sb.from('user_settings').upsert({user_id:USER.id, settings:s, timer:DB.timer || 0, updated_at:new Date().toISOString()});
     if (error) throw error;
+    if (DB) DB.set = s;
+    await this.loadWallets();
     return {ok:true};
   }
 };
@@ -399,12 +536,12 @@ async load(selPeriode, forceReset) {
   const monthlyCache = new Map();
 
   function getClient() {
-    if (typeof supabaseClient !== 'undefined' && supabaseClient) return supabaseClient;
     if (typeof sb !== 'undefined' && sb) return sb;
-    if (typeof _supabase !== 'undefined' && _supabase) return _supabase;
-    if (window.supabaseClient) return window.supabaseClient;
+    if (typeof initSupabase === 'function') {
+      const c = initSupabase();
+      if (c) return c;
+    }
     if (window.sb) return window.sb;
-    if (window._supabase) return window._supabase;
     if (window.supabase && typeof window.supabase.rpc === 'function') return window.supabase;
     throw new Error('Supabase client tidak ditemukan');
   }
@@ -413,19 +550,7 @@ async load(selPeriode, forceReset) {
     const client = getClient();
     const { data, error } = await client.rpc('get_wallet_balances');
     if (error) throw error;
-
-    window.appState = window.appState || {};
-    window.appState.rpcWalletBalances = (data || []).map((row) => ({
-      id: row.id,
-      n: row.n,
-      tipe: row.tipe,
-      awal: Number(row.awal || 0),
-      totalIn: Number(row.total_in || 0),
-      totalOut: Number(row.total_out || 0),
-      balance: Number(row.balance || 0),
-    }));
-
-    return window.appState.rpcWalletBalances;
+    return syncWalletState(normalizeWalletRows(data || []));
   };
 
   window.fetchTransactionsDeduped = async function (year, month, forceRefresh = false) {
@@ -488,6 +613,8 @@ async load(selPeriode, forceReset) {
       p_target_balance: Number(targetBalance),
     });
     if (error) throw error;
+    const now = new Date();
+    invalidateTxByDates(iso(now));
     await window.fetchWalletBalancesRPC();
     return data;
   };
