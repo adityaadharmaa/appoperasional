@@ -1,3 +1,6 @@
+// ===== GUARD DOM HELPER =====
+window.$ = window.$ || (id => document.getElementById(id));
+
 // ===== SINKRONISASI DATA PER BULAN, CACHE & NAVIGASI WAKTU =====
 const CACHE_KEY = 'dash_cache_v2';
 let PERIODE_SEQ = 0;
@@ -6,15 +9,19 @@ function terapkanData(res) {
   DB = res;
   TARGET_MANUAL = (res.set && res.set.target) || 0;
   RR = null;
-  if (typeof resetDompetRpcCache === 'function') resetDompetRpcCache();
+  if (Array.isArray(res.rpcWallets) && typeof normalisasiWalletRPC === 'function') {
+    const parsed = normalisasiWalletRPC(res.rpcWallets);
+    if (parsed) WALLET_RPC_CACHE = parsed;
+  } else if (typeof muatSaldoDompetRPC === 'function') {
+    muatSaldoDompetRPC(true);
+  }
   if (Array.isArray(res.tx)) {
     res.tx.forEach(t => { TX_STORE[String(t.row)] = t; });
   }
   syncAllFromStore();
-  $('auth').classList.add('hidden');
+  if ($('auth')) $('auth').classList.add('hidden');
   pasangTahun();
 }
-
 
 function simpanCacheLokal(res) {
   if (!USER || !USER.id || !res || !res.ok) return;
@@ -38,7 +45,7 @@ function muatCacheLokal(uid) {
 }
 
 async function loadData(silent, forceReset) {
-  if (!silent && !DB) $('net').textContent = 'Menyinkronkan...';
+  if (!silent && !DB && $('net')) $('net').textContent = 'Menyinkronkan...';
   try {
     const sel = $('periode') ? $('periode').value : BULAN[new Date().getMonth()];
     const res = await Promise.race([
@@ -48,12 +55,12 @@ async function loadData(silent, forceReset) {
     if (!res || !res.ok) throw new Error(res ? res.error : 'Respons kosong');
     terapkanData(res);
     simpanCacheLokal(res);
-    $('toast').classList.add('hidden');
+    if ($('toast')) $('toast').classList.add('hidden');
     if (res.warnSet) toast('Masuk berhasil! Jalankan SQL tabel user_settings agar Pengaturan bisa disimpan.', true, true);
   } catch (e) {
     if (!DB) {
-      $('net').textContent = 'Gagal memuat';
-      $('auth').classList.remove('hidden');
+      if ($('net')) $('net').textContent = 'Gagal memuat';
+      if ($('auth')) $('auth').classList.remove('hidden');
       setAuthMsg(e.message, false);
     }
     toast(e.message, true, true);
@@ -66,7 +73,7 @@ function pasangTahun() {
   const curY = String(new Date().getFullYear());
   const ys = Array.from(new Set(rpcYears.concat(txYears).concat([curY]))).sort().reverse();
   if (ys.indexOf(String(TAHUN)) < 0) TAHUN = +ys[0];
-  $('tahun').innerHTML = ys.map(y => '<option' + (+y === TAHUN ? ' selected' : '') + '>' + y + '</option>').join('');
+  if ($('tahun')) $('tahun').innerHTML = ys.map(y => '<option' + (+y === TAHUN ? ' selected' : '') + '>' + y + '</option>').join('');
   TX = ALL.filter(t => +t.d.slice(0, 4) === TAHUN);
   render();
   renderTimer();
@@ -110,7 +117,6 @@ async function gantiPeriode() {
   if (seq !== PERIODE_SEQ) return;
   render();
 }
-
 
 // ===== MODAL TRANSAKSI =====
 function ubahJenis(autoMet) {
@@ -233,7 +239,8 @@ function tutupSet() { $('modalSet').classList.add('hidden'); $('modalSet').class
 
 async function simpanSet() {
   const btn = $('btnSimpanSet'); btn.disabled = true; btn.textContent = 'Menyimpan...';
-  const bills = [], budgets = {}, energi = {};
+  const bills = (DB && DB.set && Array.isArray(DB.set.bills)) ? DB.set.bills : [];
+  const budgets = {}, energi = {};
   BJ.forEach((j, i) => { const v = +$('bj' + i).value; if (v > 0) budgets[j] = v; });
   BBM.concat(CHG).forEach((j, i) => { const v = +$('se' + i).value; if (v > 0) energi[j] = v; });
 
@@ -333,7 +340,7 @@ async function cetakRekap() {
 
 function kirimWA() {
   if (!DB) return; const sel = $('periode').value, r = ringkas(sel);
-  const m = hitungMultiDompet(ALL, true);
+  const m = WALLET_RPC_CACHE || getDompetRingkasan('ANNUAL');
   const dompetTxt = m.items.map(w => walletIcon(w.tipe) + ' ' + w.n + ': ' + rp(w.saldo)).join(' | ');
   const teks = '*📊 REKAP OPERASIONAL (' + (sel === 'ANNUAL' ? 'TAHUN ' + TAHUN : sel.toUpperCase()) + ')*\n------------------------------------\n' +
   '💰 Hasil Narik Bersih: ' + rp(r.net) + '\n⛽ Total Bensin/Listrik: ' + rp(r.bensin + r.charging) + '\n🚗 Total Jarak: ' + kmFmt(r.km) + '\n⏱️ Jam On-Bid: ' + jamFmt(r.jam) +
@@ -343,28 +350,36 @@ function kirimWA() {
 }
 
 // ===== BOOTSTRAP INSTAN =====
-$('periode').innerHTML = '<option value="ANNUAL">Total 1 Tahun</option>' + BULAN.map(b => '<option>' + b + '</option>').join('');
-$('periode').value = BULAN[new Date().getMonth()];
-initDarkMode();
+async function initBootstrap() {
+  if ($('periode')) {
+    $('periode').innerHTML = '<option value="ANNUAL">Total 1 Tahun</option>' + BULAN.map(b => '<option>' + b + '</option>').join('');
+    $('periode').value = BULAN[new Date().getMonth()];
+  }
+  initDarkMode();
 
-const _savedTab = (() => {
-  try { return sessionStorage.getItem('dash_active_tab'); } catch (e) { return null; }
-})();
-if (_savedTab) tab(_savedTab);
-
-const _earlyCache = muatCacheLokal(null);
-if (_earlyCache) {
-  terapkanData(_earlyCache);
+  const _savedTab = (() => {
+    try { return sessionStorage.getItem('dash_active_tab'); } catch (e) { return null; }
+  })();
   if (_savedTab) tab(_savedTab);
-}
 
-if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js').catch(() => {}); }
-;(async () => {
+  const _earlyCache = muatCacheLokal(null);
+  if (_earlyCache) {
+    terapkanData(_earlyCache);
+    if (_savedTab) tab(_savedTab);
+  }
+
+  if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js').catch(() => {}); }
+
   const cfg = cekConfig();
-  if (!cfg.ok) { $('auth').classList.remove('hidden'); setAuthMsg(cfg.msg, false); toast(cfg.msg, true, true); return; }
+  if (!cfg.ok) {
+    if ($('auth')) $('auth').classList.remove('hidden');
+    setAuthMsg(cfg.msg, false);
+    toast(cfg.msg, true, true);
+    return;
+  }
   const client = initSupabase();
   if (client) {
-    const {data:{session}} = await client.auth.getSession();
+    const { data: { session } } = await client.auth.getSession();
     if (session) {
       USER = session.user;
       const cached = muatCacheLokal(USER.id);
@@ -377,7 +392,14 @@ if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js').ca
     } else {
       try { localStorage.removeItem(CACHE_KEY); } catch (e) {}
       DB = null;
-      $('auth').classList.remove('hidden');
+      if (typeof resetDompetRpcCache === 'function') resetDompetRpcCache();
+      if ($('auth')) $('auth').classList.remove('hidden');
     }
   }
-})();
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initBootstrap);
+} else {
+  initBootstrap();
+}
