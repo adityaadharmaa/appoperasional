@@ -365,12 +365,14 @@ async load(selPeriode, forceReset) {
     await sb.from('user_settings').upsert({user_id:USER.id, settings:DB.set || SET_DEFAULT, timer:0, updated_at:new Date().toISOString()});
     return {ok:true, jam:jam};
   },
-  async bayar(idx) {
+    async bayar(idx, wid) {
     const s = JSON.parse(JSON.stringify(DB.set)), x = (s.jadwal || [])[idx];
     if (!x) throw new Error('Cicilan tidak ditemukan.');
+    const targetWid = resolveWalletId(wid);
     const {data, error} = await sb.from('transactions').insert([{
       user_id:USER.id, tanggal:iso(new Date()), kategori:/^sewa/i.test(x.n) ? 'GrabCar' : 'Pribadi',
-      jenis:/^sewa/i.test(x.n) ? 'Sewa Mobil' : 'Tagihan / Cicilan', keterangan:'Bayar ' + x.n, nominal:x.a
+      jenis:/^sewa/i.test(x.n) ? 'Sewa Mobil' : 'Tagihan / Cicilan',
+      keterangan:'Bayar ' + x.n + ' $' + targetWid, nominal:x.a
     }]).select('id').single();
     if (error) throw error;
     x.p = 1; x.t = data ? data.id : 0;
