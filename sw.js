@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dash-operasional-v2';
+const CACHE_NAME = 'dash-operasional-v3';
 const APP_SHELL = [
   './',
   './index.html',
@@ -6,6 +6,7 @@ const APP_SHELL = [
   './config.js',
   './manifest.json',
   './icon.svg',
+  './apple-touch-icon.png',
   './js/api.js',
   './js/calc.js',
   './js/ui-core.js',
