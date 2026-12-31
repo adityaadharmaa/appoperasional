@@ -45,7 +45,7 @@ function setMetodeModal(m) {
 
 // ===== STATE & SINKRONISASI SALDO AKTIF SERVER (RPC) =====
 let DOMPET_SCOPE = 'all';
-let DOMPET_MODAL = null; // null | { type: 'adjust', wid } | { type: 'form', idx } | { type: 'transfer', fromId }
+let DOMPET_MODAL = null; // null | { type: 'adjust', wid } | { type: 'form', idx } | { type: 'transfer', fromId } | { type: 'shift', tgl }
 
 let WALLET_RPC_CACHE = null;
 let WALLET_RPC_LOADING = false;
@@ -118,6 +118,8 @@ async function muatSaldoDompetRPC(force) {
       }
       if (DB && CUR_TAB === 'dompet') {
         renderDompetTab();
+      } else if (DOMPET_MODAL) {
+        renderDompetModal();
       }
       return parsed;
     }
@@ -229,12 +231,13 @@ function dompetCard(sel) {
   }).join('');
 
   return '<div class="card p-4 transition-opacity duration-150">' +
-    '<div class="flex justify-between items-center gap-2 mb-2.5">' +
+    '<div class="flex flex-wrap justify-between items-center gap-2 mb-2.5">' +
       '<div>' +
         '<h3 class="font-bold text-xs">👛 Saldo Rekening Bank, E-Wallet & Tunai</h3>' +
         '<p class="text-[10px] text-slate-400">Total gabungan: <b class="text-slate-700">' + (rpcReady ? rp(m.totalSemua) : 'Menyinkronkan...') + '</b> · ' + (DOMPET_SCOPE === 'all' ? 'Saldo aktif' : (ann ? 'Akhir ' + TAHUN : 'Akhir ' + sel)) + '</p>' +
       '</div>' +
       '<div class="flex items-center gap-1.5">' +
+        '<button type="button" onclick="bukaTutupShiftModal()" class="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">🏁 Tutup Shift</button>' +
         '<div class="flex bg-slate-100 p-0.5 rounded-lg text-[10px] font-bold">' +
           '<button type="button" onclick="setDompetScope(\'all\')" class="px-2 py-1 rounded-md ' + (DOMPET_SCOPE === 'all' ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-500') + '">Saldo</button>' +
           '<button type="button" onclick="setDompetScope(\'periode\')" class="px-2 py-1 rounded-md ' + (DOMPET_SCOPE === 'periode' ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-500') + '">' + (ann ? TAHUN : sel.slice(0, 3)) + '</button>' +
@@ -259,7 +262,234 @@ function lihatRiwayatDompet(nama) {
   tab('riwayat');
 }
 
-// ===== KONTROL MODAL DOMPET (SESUAIKAN, EDIT/TAMBAH, TRANSFER) =====
+// ===== LOGIKA REKAP TUTUP SHIFT & REKONSILIASI KAS HARIAN =====
+function tglKemarinISO() {
+  const d = new Date();
+  d.setDate(d.getDate() - 1);
+  return iso(d);
+}
+
+function hitungRekapShiftTanggal(tgl) {
+  const allTx = (typeof ALL !== 'undefined' && Array.isArray(ALL)) ? ALL : [];
+  const list = allTx.filter(t => (t.d || t.tanggal) === tgl);
+
+  let kotorNarik = 0;
+  let biayaNarik = 0;
+  let komisi = 0;
+  let bbmTol = 0;
+  let cuciServis = 0;
+  let pendLain = 0;
+  let belanjaPribadi = 0;
+  let totalTrip = 0;
+  let totalJam = 0;
+  let totalKm = 0;
+
+  list.forEach(t => {
+    const kat = String(t.k || t.kategori || '').toLowerCase();
+    const jns = String(t.j || t.jenis || '').toLowerCase();
+    const ket = String(t.ket || t.keterangan || '');
+    const nom = Math.abs(Number(t.a ?? t.nominal ?? 0)) || 0;
+
+    if (kat.includes('tabungan') || jns.includes('transfer')) return;
+
+    const mTrip = ket.match(/(\d+)\s*trip/i);
+    const mJam = ket.match(/([\d.,]+)\s*jam/i);
+    const mKm = ket.match(/([\d.,]+)\s*km/i);
+    if (mJam) totalJam += parseFloat(mJam[1].replace(',', '.')) || 0;
+    if (mKm) totalKm += parseFloat(mKm[1].replace(',', '.')) || 0;
+
+    if (kat.includes('pendapatan')) {
+      if (jns.includes('lain') || jns.includes('les') || jns.includes('gaji') || jns.includes('bonus')) {
+        pendLain += nom;
+      } else {
+        kotorNarik += nom;
+        totalTrip += mTrip ? (parseInt(mTrip[1], 10) || 1) : 1;
+      }
+    } else if (kat.includes('operasional') || kat.includes('narik') || jns.includes('komisi') || jns.includes('bbm') || jns.includes('bensin') || jns.includes('listrik') || jns.includes('tol') || jns.includes('parkir') || jns.includes('iuran') || jns.includes('cuci') || jns.includes('servis')) {
+      biayaNarik += nom;
+      if (jns.includes('komisi') || jns.includes('iuran')) komisi += nom;
+      else if (jns.includes('cuci') || jns.includes('servis')) cuciServis += nom;
+      else bbmTol += nom;
+    } else {
+      belanjaPribadi += nom;
+    }
+  });
+
+  const bersihNarik = kotorNarik - biayaNarik;
+  return {
+    tgl: tgl,
+    jumlahTx: list.length,
+    kotorNarik: kotorNarik,
+    biayaNarik: biayaNarik,
+    komisi: komisi,
+    bbmTol: bbmTol,
+    cuciServis: cuciServis,
+    bersihNarik: bersihNarik,
+    pendLain: pendLain,
+    belanjaPribadi: belanjaPribadi,
+    totalTrip: totalTrip,
+    totalJam: Math.round(totalJam * 10) / 10,
+    totalKm: Math.round(totalKm * 10) / 10
+  };
+}
+
+async function bukaTutupShiftModal(tgl) {
+  if (!WALLET_RPC_CACHE) await muatSaldoDompetRPC(true);
+  const targetTgl = tgl || iso(new Date());
+  DOMPET_MODAL = { type: 'shift', tgl: targetTgl };
+  renderDompetModal();
+}
+
+function ubahTanggalTutupShift(tgl) {
+  if (!tgl) return;
+  DOMPET_MODAL = { type: 'shift', tgl: tgl };
+  renderDompetModal();
+}
+
+function previewRekonTunaiShift() {
+  const inp = $('shiftCashFisik');
+  const box = $('shiftCashDiffBox');
+  const actBox = $('shiftCashActions');
+  if (!inp || !box) return;
+
+  const appCash = Number(inp.dataset.cur || 0);
+  if (inp.value === '') {
+    box.innerHTML = '<span class="text-slate-400">Hitung uang kertas & koin tunai di kantong, lalu ketik jumlahnya di atas.</span>';
+    if (actBox) actBox.classList.add('hidden');
+    return;
+  }
+
+  const fisik = Number(inp.value);
+  if (!isFinite(fisik)) return;
+  const diff = fisik - appCash;
+
+  if (diff === 0) {
+    box.innerHTML = '<span class="text-emerald-700 font-extrabold">✅ Kas Tunai Klop! (Selisih Rp0)</span>';
+    if (actBox) actBox.classList.add('hidden');
+  } else {
+    const cls = diff > 0 ? 'text-emerald-700' : 'text-rose-600';
+    const ketDiff = diff > 0 ? 'Uang fisik lebih besar dari catatan' : 'Uang fisik lebih kecil (ada biaya tunai belum tercatat?)';
+    box.innerHTML = 'Selisih kas tunai: <b class="' + cls + '">' + (diff > 0 ? '+' : '') + rp(diff) + '</b> · <span class="text-slate-500">' + ketDiff + '</span>';
+    if (actBox) actBox.classList.remove('hidden');
+  }
+}
+
+function catatSelisihTunaiShift() {
+  const inp = $('shiftCashFisik');
+  if (!inp || inp.value === '') return;
+  const appCash = Number(inp.dataset.cur || 0);
+  const fisik = Number(inp.value);
+  const diff = fisik - appCash;
+  if (diff === 0) return;
+
+  const ws = getWallets();
+  const cashW = ws.find(w => w.tipe === 'cash') || ws[0];
+  const shiftTgl = (DOMPET_MODAL && DOMPET_MODAL.tgl) ? DOMPET_MODAL.tgl : iso(new Date());
+
+  tutupDompetModal();
+  openModal();
+  if (cashW) setMetodeModal(cashW.id);
+  if ($('tanggal')) $('tanggal').value = shiftTgl;
+  if ($('nominal')) $('nominal').value = Math.abs(diff);
+  if ($('keterangan')) {
+    $('keterangan').value = diff > 0
+      ? 'Selisih lebih kas tunai tutup shift'
+      : 'Parkir / tol / biaya tunai belum tercatat (tutup shift)';
+  }
+  toast('Nominal selisih ' + rp(Math.abs(diff)) + ' siap dicatat pada dompet Tunai');
+}
+
+async function sesuaikanTunaiDariShift() {
+  const inp = $('shiftCashFisik');
+  if (!inp || inp.value === '') {
+    toast('Isi nominal uang tunai fisik terlebih dahulu.', true);
+    return;
+  }
+  const fisik = Number(inp.value);
+  const ws = getWallets();
+  const cashW = ws.find(w => w.tipe === 'cash');
+  if (!cashW) {
+    toast('Dompet Tunai tidak ditemukan.', true);
+    return;
+  }
+
+  const btn = $('btnShiftAdjTunai');
+  if (btn) { btn.disabled = true; btn.textContent = 'Menyimpan...'; }
+
+  try {
+    const idx = ws.findIndex(w => w.id === cashW.id);
+    const rpcLatest = WALLET_RPC_CACHE || await muatSaldoDompetRPC(true);
+    const rpcItem = rpcLatest && rpcLatest.items.find(x => x.id === cashW.id);
+    const curSaldo = rpcItem ? rpcItem.saldo : Number(inp.dataset.cur || 0);
+    const selisih = fisik - curSaldo;
+
+    let rpcAdjusted = false;
+    if (typeof sb !== 'undefined' && sb && USER && USER.id) {
+      const { error: rpcErr } = await sb.rpc('adjust_wallet_balance', {
+        p_wallet_id: cashW.id,
+        p_target_balance: fisik
+      });
+      if (!rpcErr) rpcAdjusted = true;
+    }
+
+    if (rpcAdjusted) {
+      const freshRpc = await muatSaldoDompetRPC(true);
+      const freshItem = freshRpc && freshRpc.items.find(x => x.id === cashW.id);
+      if (freshItem && idx >= 0) {
+        ws[idx] = Object.assign({}, ws[idx], { awal: freshItem.awal });
+        if (DB && DB.set) DB.set.wallets = ws;
+      }
+    } else if (idx >= 0) {
+      const newAwal = (Number(ws[idx].awal) || 0) + selisih;
+      ws[idx] = Object.assign({}, ws[idx], { awal: newAwal });
+      const r = await API.set({ wallets: ws });
+      if (!r.ok) throw new Error(r.error);
+      if (DB && DB.set) DB.set.wallets = ws;
+      await muatSaldoDompetRPC(true);
+    }
+
+    toast('Saldo ' + cashW.n + ' disesuaikan ke ' + rp(fisik) + ' ✅');
+    renderDompetModal();
+    render();
+  } catch (er) {
+    toast('Gagal menyesuaikan kas tunai: ' + er.message, true);
+    if (btn) { btn.disabled = false; btn.textContent = '⚖️ Sesuaikan Tunai'; }
+  }
+}
+
+function salinRekapShiftWA() {
+  const tgl = (DOMPET_MODAL && DOMPET_MODAL.tgl) ? DOMPET_MODAL.tgl : iso(new Date());
+  const r = hitungRekapShiftTanggal(tgl);
+  const m = getDompetRingkasan('all');
+
+  const lines = [
+    '🏁 *REKAP TUTUP SHIFT (' + tgl + ')*',
+    '• Pendapatan Kotor: ' + rp(r.kotorNarik),
+    '• Biaya Narik: -' + rp(r.biayaNarik),
+    '• *Hasil Narik Bersih: ' + rp(r.bersihNarik) + '*',
+    '• Performa: ' + r.totalTrip + ' trip · ' + r.totalJam + ' jam · ' + r.totalKm + ' KM'
+  ];
+  if (r.pendLain > 0) lines.push('• Pendapatan Lain: +' + rp(r.pendLain));
+  if (r.belanjaPribadi > 0) lines.push('• Belanja Pribadi: -' + rp(r.belanjaPribadi));
+  lines.push('', '👛 *Saldo Akhir Dompet:*');
+  m.items.forEach(w => {
+    lines.push('• ' + w.n + ': ' + rp(w.saldo));
+  });
+  lines.push('*Total Gabungan: ' + rp(m.totalSemua) + '*');
+
+  const text = lines.join('\n');
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => {
+      toast('Rekap shift disalin ke clipboard ✅');
+    }).catch(() => {
+      toast('Gagal menyalin ke clipboard.', true);
+    });
+  } else {
+    toast('Browser tidak mendukung salin otomatis.', true);
+  }
+}
+
+// ===== KONTROL MODAL DOMPET (SESUAIKAN, EDIT/TAMBAH, TRANSFER, TUTUP SHIFT) =====
 function tutupDompetModal() {
   DOMPET_MODAL = null;
   renderDompetModal();
@@ -327,7 +557,83 @@ function renderDompetModal() {
   const ws = getWallets();
   let bodyHtml = '';
 
-  if (DOMPET_MODAL.type === 'adjust') {
+  if (DOMPET_MODAL.type === 'shift') {
+    const todayStr = iso(new Date());
+    const yestStr = tglKemarinISO();
+    const selTgl = DOMPET_MODAL.tgl || todayStr;
+    const r = hitungRekapShiftTanggal(selTgl);
+    const aktifAll = WALLET_RPC_CACHE || hitungMultiDompet(typeof ALL !== 'undefined' ? ALL : [], true);
+    const cashWallet = aktifAll.items.find(x => x.tipe === 'cash');
+    const cashSaldo = cashWallet ? cashWallet.saldo : 0;
+
+    bodyHtml =
+      '<div class="flex justify-between items-center pb-2.5 border-b border-slate-100">' +
+        '<div>' +
+          '<h3 class="font-bold text-sm text-slate-900">🏁 Tutup Shift & Rekonsiliasi Kas</h3>' +
+          '<p class="text-[10.5px] text-slate-400">Cek hasil narik & kecocokan uang tunai sebelum pulang.</p>' +
+        '</div>' +
+        '<button type="button" onclick="tutupDompetModal()" class="w-7 h-7 rounded-full bg-slate-100 text-slate-500 font-bold text-xs flex items-center justify-center">✕</button>' +
+      '</div>' +
+
+      '<div class="flex items-center justify-between gap-2 bg-slate-50 p-2 rounded-xl border border-slate-100">' +
+        '<div class="flex gap-1">' +
+          '<button type="button" onclick="ubahTanggalTutupShift(\'' + todayStr + '\')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold ' + (selTgl === todayStr ? 'bg-emerald-600 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200') + '">Hari Ini</button>' +
+          '<button type="button" onclick="ubahTanggalTutupShift(\'' + yestStr + '\')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold ' + (selTgl === yestStr ? 'bg-emerald-600 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200') + '">Kemarin</button>' +
+        '</div>' +
+        '<input type="date" value="' + esc(selTgl) + '" onchange="ubahTanggalTutupShift(this.value)" class="text-xs font-bold text-slate-700 bg-white border border-slate-200 rounded-lg px-2 py-1">' +
+      '</div>' +
+
+      '<div class="rounded-2xl bg-emerald-900 text-white p-3.5 space-y-2">' +
+        '<div class="flex justify-between items-center">' +
+          '<span class="text-[11px] text-emerald-200 font-semibold">Hasil Narik Bersih (' + esc(selTgl) + ')</span>' +
+          '<span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-800 text-emerald-100 font-bold">' + r.totalTrip + ' trip · ' + r.totalJam + ' jam · ' + r.totalKm + ' KM</span>' +
+        '</div>' +
+        '<p class="text-2xl font-extrabold">' + rp(r.bersihNarik) + '</p>' +
+        '<div class="grid grid-cols-2 gap-2 pt-1.5 border-t border-emerald-800/80 text-[11px]">' +
+          '<div><span class="text-emerald-300">Kotor:</span> <b>' + rp(r.kotorNarik) + '</b></div>' +
+          '<div class="text-right"><span class="text-emerald-300">Biaya Narik:</span> <b class="text-rose-300">-' + rp(r.biayaNarik) + '</b></div>' +
+        '</div>' +
+        ((r.pendLain > 0 || r.belanjaPribadi > 0)
+          ? '<div class="pt-1.5 border-t border-emerald-800/80 flex justify-between text-[10.5px] text-emerald-200">' +
+              '<span>Pend. Lain: <b>+' + rp(r.pendLain) + '</b></span>' +
+              '<span>Belanja Pribadi: <b>-' + rp(r.belanjaPribadi) + '</b></span>' +
+            '</div>'
+          : '') +
+      '</div>' +
+
+      '<div class="rounded-2xl bg-amber-50/80 border border-amber-200/80 p-3.5 space-y-2.5">' +
+        '<div class="flex justify-between items-center">' +
+          '<span class="text-xs font-extrabold text-amber-950">💵 Cek Kas Tunai (' + esc(cashWallet ? cashWallet.n : 'Tunai') + ')</span>' +
+          '<span class="text-xs font-bold text-slate-700">Di Aplikasi: <b class="' + (cashSaldo < 0 ? 'text-rose-600' : 'text-slate-900') + '">' + rp(cashSaldo) + '</b></span>' +
+        '</div>' +
+        '<div>' +
+          '<label class="lbl text-amber-900">Uang Tunai Fisik di Kantong Sekarang (Rp)</label>' +
+          '<input id="shiftCashFisik" type="number" inputmode="numeric" data-cur="' + cashSaldo + '" oninput="previewRekonTunaiShift()" placeholder="Ketik jumlah uang tunai fisik..." class="inp mt-1 font-bold bg-white">' +
+          '<p id="shiftCashDiffBox" class="text-[11px] mt-1.5 text-slate-500">Hitung uang kertas & koin tunai di kantong, lalu ketik jumlahnya di atas.</p>' +
+        '</div>' +
+        '<div id="shiftCashActions" class="hidden grid grid-cols-2 gap-2 pt-0.5">' +
+          '<button type="button" onclick="catatSelisihTunaiShift()" class="py-2 px-2.5 rounded-xl bg-white border border-amber-300 text-amber-900 text-[11px] font-bold">+ Catat Selisih</button>' +
+          '<button type="button" id="btnShiftAdjTunai" onclick="sesuaikanTunaiDariShift()" class="py-2 px-2.5 rounded-xl bg-amber-500 text-white text-[11px] font-bold shadow-sm">⚖️ Sesuaikan Tunai</button>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="space-y-1.5">' +
+        '<p class="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider">Ringkasan Saldo Rekening & E-Wallet</p>' +
+        '<div class="grid grid-cols-2 gap-1.5">' +
+          aktifAll.items.map(w =>
+            '<div class="px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-100 flex justify-between items-center text-[11px]">' +
+              '<span class="font-semibold text-slate-600 truncate">' + walletIcon(w.tipe) + ' ' + esc(w.n) + '</span>' +
+              '<b class="' + (w.saldo < 0 ? 'text-rose-600' : 'text-slate-900') + '">' + rp(w.saldo) + '</b>' +
+            '</div>'
+          ).join('') +
+        '</div>' +
+      '</div>' +
+
+      '<div class="grid grid-cols-2 gap-2 pt-1">' +
+        '<button type="button" onclick="salinRekapShiftWA()" class="py-2.5 rounded-xl bg-sky-50 text-sky-800 border border-sky-200 text-xs font-bold">📋 Salin Rekap WA</button>' +
+        '<button type="button" onclick="tutupDompetModal()" class="py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold shadow-sm">Selesai Tutup Shift</button>' +
+      '</div>';
+  } else if (DOMPET_MODAL.type === 'adjust') {
     const aktifAll = WALLET_RPC_CACHE || hitungMultiDompet(typeof ALL !== 'undefined' ? ALL : [], true);
     const targetItem = aktifAll.items.find(x => x.id === DOMPET_MODAL.wid);
     if (!targetItem) {
@@ -641,7 +947,8 @@ function renderDompetTab() {
           '<h3 class="font-bold text-sm">💳 Daftar Rekening & E-Wallet</h3>' +
           '<p class="text-[11px] text-slate-500">Rekening urutan pertama otomatis menjadi bawaan QRIS/Trip.</p>' +
         '</div>' +
-        '<div class="flex items-center gap-1.5">' +
+        '<div class="flex flex-wrap items-center gap-1.5">' +
+          '<button type="button" onclick="bukaTutupShiftModal()" class="px-3 py-1.5 rounded-xl bg-amber-500 text-white text-xs font-bold shadow-sm">🏁 Tutup Shift</button>' +
           '<button type="button" onclick="bukaTransferDompet()" class="px-3 py-1.5 rounded-xl bg-sky-600 text-white text-xs font-bold shadow-sm">🔄 Transfer</button>' +
           '<button type="button" onclick="bukaFormDompet(-1)" class="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold shadow-sm">+ Rekening</button>' +
         '</div>' +
