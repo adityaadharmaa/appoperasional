@@ -271,6 +271,12 @@ function tglKemarinISO() {
   return iso(d);
 }
 
+function getTxNominalShift(t) {
+  if (!t) return 0;
+  const raw = t.n ?? t.v ?? t.nom ?? t.nominal ?? t.a ?? t.val ?? t.rp ?? t.amount ?? 0;
+  return Math.abs(Number(raw)) || 0;
+}
+
 async function muatTransaksiTanggalShift(tgl) {
   const allTx = (typeof ALL !== 'undefined' && Array.isArray(ALL)) ? ALL : [];
   if (typeof TAHUN !== 'undefined' && tgl.slice(0, 4) === String(TAHUN)) {
@@ -292,7 +298,7 @@ async function muatTransaksiTanggalShift(tgl) {
           k: r.kategori,
           j: r.jenis,
           ket: r.keterangan,
-          a: Number(r.nominal) || 0
+          n: Number(r.nominal) || 0
         }));
         SHIFT_TX_CACHE[tgl] = mapped;
         return mapped;
@@ -332,26 +338,34 @@ function hitungRekapShiftTanggal(tgl) {
     const kat = String(t.k || t.kategori || '').trim().toLowerCase();
     const jns = String(t.j || t.jenis || '').trim().toLowerCase();
     const ket = String(t.ket || t.keterangan || '').trim();
-    const nom = Math.abs(Number(t.a ?? t.nominal ?? 0)) || 0;
+    const nom = getTxNominalShift(t);
 
     if (kat.includes('tabungan') || jns.includes('transfer') || jns.includes('tarik tunai') || jns.includes('setor tunai')) {
       return;
     }
 
-    // 1. Slot Jam On-Bid (tersimpan dalam menit di t.a, mis. 489 = 8 jam 9 menit)
+    // 1. Slot Jam On-Bid (tersimpan dalam satuan menit pada t.n, mis. 1 = 1 menit, 489 = 8 jam 9 menit)
     if (jns.includes('jam') || jns.includes('on-bid')) {
       if (nom > 0) {
-        totalMenit += (nom > 24 ? nom : nom * 60);
+        totalMenit += nom;
       } else {
-        const mJam = ket.match(/([\d.,]+)\s*jam/i);
-        const mMnt = ket.match(/(\d+)\s*menit/i);
-        if (mJam) totalMenit += (parseFloat(mJam[1].replace(',', '.')) || 0) * 60;
-        if (mMnt) totalMenit += parseInt(mMnt[1], 10) || 0;
+        const mRange = ket.match(/(\d{1,2}):(\d{2})\s*[-–]\s*(\d{1,2}):(\d{2})/);
+        if (mRange) {
+          const sM = parseInt(mRange[1], 10) * 60 + parseInt(mRange[2], 10);
+          let eM = parseInt(mRange[3], 10) * 60 + parseInt(mRange[4], 10);
+          if (eM < sM) eM += 24 * 60;
+          totalMenit += (eM - sM);
+        } else {
+          const mJam = ket.match(/([\d.,]+)\s*jam/i);
+          const mMnt = ket.match(/(\d+)\s*menit/i);
+          if (mJam) totalMenit += (parseFloat(mJam[1].replace(',', '.')) || 0) * 60;
+          if (mMnt) totalMenit += parseInt(mMnt[1], 10) || 0;
+        }
       }
       return;
     }
 
-    // 2. Slot Jarak (KM) (tersimpan di t.a, mis. 165)
+    // 2. Slot Jarak (KM) (tersimpan di t.n, mis. 165)
     if (jns.includes('jarak') || jns === 'km' || jns.includes('(km)')) {
       if (nom > 0) {
         totalKm += nom;
@@ -367,9 +381,7 @@ function hitungRekapShiftTanggal(tgl) {
       ((kat === 'grabcar' || kat === 'gocar' || kat === 'tour') && jns.includes('pendapatan'));
     if (isPendKotor) {
       kotorNarik += nom;
-      if (/^tips?$/i.test(ket)) {
-        // Tips masuk nominal kotor tanpa menambah hitungan trip
-      } else {
+      if (!/^tips?$/i.test(ket)) {
         const mTrip = ket.match(/(\d+)\s*trip/i);
         totalTrip += mTrip ? (parseInt(mTrip[1], 10) || 1) : 1;
       }
