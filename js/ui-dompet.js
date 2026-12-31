@@ -1,4 +1,4 @@
-// ===== DROPDOWN & PILIHAN DOMPET PADA MODAL =====
+// ===== DROPDOWN & PILIHAN DOMPET PADA MODAL TRANSAKSI =====
 function isiOpsiTabungan() {
   const sel = $('jenis');
   if (!sel) return;
@@ -45,8 +45,7 @@ function setMetodeModal(m) {
 
 // ===== STATE & SINKRONISASI SALDO AKTIF SERVER (RPC) =====
 let DOMPET_SCOPE = 'all';
-let DOMPET_EDIT_IDX = null;
-let DOMPET_ADJUST_ID = null;
+let DOMPET_MODAL = null; // null | { type: 'adjust', wid } | { type: 'form', idx } | { type: 'transfer', fromId }
 
 let WALLET_RPC_CACHE = null;
 let WALLET_RPC_LOADING = false;
@@ -130,16 +129,57 @@ async function muatSaldoDompetRPC(force) {
   return WALLET_RPC_CACHE;
 }
 
-// Render Saldo Aktif berdiri sendiri dari cache RPC tanpa menunggu query bulan
+// Saldo Aktif = saldo riil terkini; Saldo Periode = saldo akumulasi s/d akhir bulan/tahun terpilih
 function getDompetRingkasan(sel) {
+  const base = WALLET_RPC_CACHE || hitungMultiDompet(typeof ALL !== 'undefined' ? ALL : [], true);
+  if (!WALLET_RPC_CACHE) muatSaldoDompetRPC(false);
+
   if (DOMPET_SCOPE === 'all') {
-    if (WALLET_RPC_CACHE) return WALLET_RPC_CACHE;
-    muatSaldoDompetRPC(false);
-    return hitungMultiDompet([], true);
+    return base;
   }
+
   const ann = sel === 'ANNUAL';
-  const list = TX.filter(t => ann || bulanDari(t) === sel);
-  return hitungMultiDompet(list, false);
+  const mIdx = BULAN.indexOf(sel);
+  const cutoffDate = ann
+    ? (TAHUN + '-12-31')
+    : (TAHUN + '-' + pad(mIdx + 1) + '-' + pad(new Date(TAHUN, mIdx + 1, 0).getDate()));
+
+  const allTx = (typeof ALL !== 'undefined' && Array.isArray(ALL)) ? ALL : [];
+  const afterList = allTx.filter(t => t.d && t.d > cutoffDate);
+  const afterFlow = hitungMultiDompet(afterList, false);
+
+  const periodList = TX.filter(t => ann || bulanDari(t) === sel);
+  const periodFlow = hitungMultiDompet(periodList, false);
+
+  const items = base.items.map(w => {
+    const aft = afterFlow.items.find(x => x.id === w.id) || { masuk: 0, keluar: 0 };
+    const per = periodFlow.items.find(x => x.id === w.id) || { masuk: 0, keluar: 0 };
+    const netAfter = aft.masuk - aft.keluar;
+    return {
+      id: w.id,
+      n: w.n,
+      tipe: w.tipe,
+      awal: 0,
+      masuk: per.masuk,
+      keluar: per.keluar,
+      saldo: w.saldo - netAfter
+    };
+  });
+
+  let totalBank = 0, totalEwallet = 0, totalTunai = 0;
+  items.forEach(w => {
+    if (w.tipe === 'cash') totalTunai += w.saldo;
+    else if (w.tipe === 'ewallet') totalEwallet += w.saldo;
+    else totalBank += w.saldo;
+  });
+
+  return {
+    items: items,
+    totalBank: totalBank,
+    totalEwallet: totalEwallet,
+    totalTunai: totalTunai,
+    totalSemua: totalBank + totalEwallet + totalTunai
+  };
 }
 
 // ===== RINGKASAN DOMPET DI BERANDA & HALAMAN TAB DOMPET =====
@@ -154,7 +194,7 @@ function setDompetScope(sc) {
 function dompetCard(sel) {
   const ann = sel === 'ANNUAL';
   const m = getDompetRingkasan(sel);
-  const rpcReady = DOMPET_SCOPE !== 'all' || !!WALLET_RPC_CACHE;
+  const rpcReady = !!WALLET_RPC_CACHE;
 
   const now = new Date();
   const ymNow = now.getFullYear() + '-' + pad(now.getMonth() + 1);
@@ -169,7 +209,7 @@ function dompetCard(sel) {
     if (kurang > 0) {
       infoCicilan = '<div class="mt-2.5 px-3 py-2 rounded-xl bg-amber-50 text-amber-800 text-[11px] font-semibold flex justify-between items-center gap-2">' +
         '<span>⚠️ Sisa cicilan bulan ini <b>' + rp(sisaCicilanBln) + '</b> (saldo Bank/E-Wallet kurang <b>' + rp(kurang) + '</b>)</span>' +
-        '<button type="button" onclick="tab(\'dompet\')" class="shrink-0 underline font-bold">Transfer</button>' +
+        '<button type="button" onclick="bukaTransferDompet()" class="shrink-0 underline font-bold">Transfer</button>' +
       '</div>';
     } else {
       infoCicilan = '<p class="mt-2 text-[10px] text-emerald-700 font-semibold">✅ Saldo Bank & E-Wallet cukup menutup sisa cicilan bulan ini (' + rp(sisaCicilanBln) + ').</p>';
@@ -192,7 +232,7 @@ function dompetCard(sel) {
     '<div class="flex justify-between items-center gap-2 mb-2.5">' +
       '<div>' +
         '<h3 class="font-bold text-xs">👛 Saldo Rekening Bank, E-Wallet & Tunai</h3>' +
-        '<p class="text-[10px] text-slate-400">Total gabungan: <b class="text-slate-700">' + (rpcReady ? rp(m.totalSemua) : 'Menyinkronkan...') + '</b> · ' + (DOMPET_SCOPE === 'all' ? 'Saldo aktif' : (ann ? 'Arus ' + TAHUN : 'Arus ' + sel)) + '</p>' +
+        '<p class="text-[10px] text-slate-400">Total gabungan: <b class="text-slate-700">' + (rpcReady ? rp(m.totalSemua) : 'Menyinkronkan...') + '</b> · ' + (DOMPET_SCOPE === 'all' ? 'Saldo aktif' : (ann ? 'Akhir ' + TAHUN : 'Akhir ' + sel)) + '</p>' +
       '</div>' +
       '<div class="flex items-center gap-1.5">' +
         '<div class="flex bg-slate-100 p-0.5 rounded-lg text-[10px] font-bold">' +
@@ -219,6 +259,167 @@ function lihatRiwayatDompet(nama) {
   tab('riwayat');
 }
 
+// ===== KONTROL MODAL DOMPET (SESUAIKAN, EDIT/TAMBAH, TRANSFER) =====
+function tutupDompetModal() {
+  DOMPET_MODAL = null;
+  renderDompetModal();
+}
+
+function bukaTransferDompet(fromId) {
+  if (typeof CUR_TAB !== 'undefined' && CUR_TAB !== 'dompet') {
+    tab('dompet');
+  }
+  DOMPET_MODAL = { type: 'transfer', fromId: fromId || null };
+  renderDompetModal();
+  setTimeout(() => {
+    const el = $('tfNominal');
+    if (el) el.focus();
+  }, 40);
+}
+
+function bukaFormDompet(idx) {
+  if (idx === null) {
+    tutupDompetModal();
+    return;
+  }
+  DOMPET_MODAL = { type: 'form', idx: idx };
+  renderDompetModal();
+  setTimeout(() => {
+    const el = $('wFormNama');
+    if (el) { el.focus(); el.select(); }
+  }, 40);
+}
+
+async function bukaSesuaikanDompet(wid) {
+  if (wid === null) {
+    tutupDompetModal();
+    return;
+  }
+  if (!WALLET_RPC_CACHE) await muatSaldoDompetRPC(true);
+  DOMPET_MODAL = { type: 'adjust', wid: wid };
+  renderDompetModal();
+  setTimeout(() => {
+    const el = $('wAdjRiil');
+    if (el) el.focus();
+  }, 40);
+}
+
+if (typeof window !== 'undefined' && !window._dompetModalEscBound) {
+  window._dompetModalEscBound = true;
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && DOMPET_MODAL) tutupDompetModal();
+  });
+}
+
+function renderDompetModal() {
+  let host = document.getElementById('dompetModalOverlay');
+  if (!DOMPET_MODAL) {
+    if (host) host.remove();
+    return;
+  }
+
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'dompetModalOverlay';
+    document.body.appendChild(host);
+  }
+
+  const ws = getWallets();
+  let bodyHtml = '';
+
+  if (DOMPET_MODAL.type === 'adjust') {
+    const aktifAll = WALLET_RPC_CACHE || hitungMultiDompet(typeof ALL !== 'undefined' ? ALL : [], true);
+    const targetItem = aktifAll.items.find(x => x.id === DOMPET_MODAL.wid);
+    if (!targetItem) {
+      DOMPET_MODAL = null;
+      host.remove();
+      return;
+    }
+    bodyHtml =
+      '<div class="flex justify-between items-center pb-2.5 border-b border-slate-100">' +
+        '<h3 class="font-bold text-sm text-amber-900">⚖️ Sesuaikan Saldo · ' + esc(targetItem.n) + '</h3>' +
+        '<button type="button" onclick="tutupDompetModal()" class="w-7 h-7 rounded-full bg-slate-100 text-slate-500 font-bold text-xs flex items-center justify-center">✕</button>' +
+      '</div>' +
+      '<div class="bg-amber-50/70 rounded-xl p-3 border border-amber-100 text-xs flex justify-between items-center">' +
+        '<span class="text-slate-600">Saldo aktif di aplikasi saat ini:</span>' +
+        '<b class="' + (targetItem.saldo < 0 ? 'text-rose-600' : 'text-slate-900') + '">' + rp(targetItem.saldo) + '</b>' +
+      '</div>' +
+      '<form onsubmit="simpanSesuaikanDompet(event)" class="space-y-3">' +
+        '<div>' +
+          '<label class="lbl">Saldo Riil di m-Banking / Dompet Saat Ini (Rp) *</label>' +
+          '<input id="wAdjRiil" type="number" inputmode="numeric" required data-cur="' + targetItem.saldo + '" oninput="previewSesuaikanDompet()" placeholder="Contoh: 305000" class="inp mt-1 font-bold text-base">' +
+          '<p id="wAdjSelisih" class="text-[11px] mt-1.5 text-slate-500">Masukkan saldo riil sesuai m-Banking / dompet fisik.</p>' +
+        '</div>' +
+        '<div class="grid grid-cols-2 gap-2 pt-1">' +
+          '<button type="button" onclick="tutupDompetModal()" class="py-2.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold">Batal</button>' +
+          '<button type="submit" id="btnAdjSubmit" class="py-2.5 rounded-xl bg-amber-500 text-white text-xs font-bold shadow-sm">⚖️ Simpan Penyesuaian</button>' +
+        '</div>' +
+      '</form>';
+  } else if (DOMPET_MODAL.type === 'form') {
+    const idx = DOMPET_MODAL.idx;
+    const isNew = idx < 0;
+    const curW = isNew ? { n: '', tipe: 'bank', awal: 0 } : (ws[idx] || { n: '', tipe: 'bank', awal: 0 });
+    bodyHtml =
+      '<div class="flex justify-between items-center pb-2.5 border-b border-slate-100">' +
+        '<h3 class="font-bold text-sm">' + (isNew ? '➕ Tambah Rekening Bank / E-Wallet' : '✏️ Edit ' + esc(curW.n)) + '</h3>' +
+        '<button type="button" onclick="tutupDompetModal()" class="w-7 h-7 rounded-full bg-slate-100 text-slate-500 font-bold text-xs flex items-center justify-center">✕</button>' +
+      '</div>' +
+      '<form onsubmit="simpanFormDompet(event)" class="space-y-3">' +
+        '<div class="grid grid-cols-2 gap-2">' +
+          '<div><label class="lbl">Nama Bank / E-Wallet *</label><input id="wFormNama" type="text" required value="' + esc(curW.n) + '" placeholder="Mis. BCA / SeaBank / OVO" class="inp mt-1"></div>' +
+          '<div><label class="lbl">Jenis Dompet</label><select id="wFormTipe" class="inp mt-1"><option value="bank"' + (curW.tipe === 'bank' ? ' selected' : '') + '>🏦 Rekening Bank</option><option value="ewallet"' + (curW.tipe === 'ewallet' ? ' selected' : '') + '>📱 E-Wallet</option><option value="cash"' + (curW.tipe === 'cash' ? ' selected' : '') + '>💵 Tunai (Cash)</option></select></div>' +
+        '</div>' +
+        '<div><label class="lbl">Saldo Awal (Rp · opsional)</label><input id="wFormAwal" type="number" inputmode="numeric" value="' + (curW.awal || '') + '" placeholder="0" class="inp mt-1"><p class="text-[10px] text-slate-400 mt-1">Isi jika rekening ini sudah memiliki saldo sebelum dicatat di aplikasi.</p></div>' +
+        '<label class="flex items-center gap-2 text-xs font-semibold text-slate-600 pt-0.5"><input id="wFormUtama" type="checkbox"' + (idx === 0 ? ' checked' : '') + '> Jadikan rekening utama (otomatis terpilih saat catat QRIS / Trip)</label>' +
+        '<div class="grid grid-cols-2 gap-2 pt-1">' +
+          '<button type="button" onclick="tutupDompetModal()" class="py-2.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold">Batal</button>' +
+          '<button type="submit" class="py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold shadow-sm">Simpan Dompet</button>' +
+        '</div>' +
+      '</form>';
+  } else if (DOMPET_MODAL.type === 'transfer') {
+    const defFrom = (DOMPET_MODAL.fromId && ws.some(w => w.id === DOMPET_MODAL.fromId))
+      ? DOMPET_MODAL.fromId
+      : (ws[0] ? ws[0].id : 'Bank');
+    const altWallet = ws.find(w => w.id !== defFrom);
+    const defTo = altWallet ? altWallet.id : defFrom;
+    const optsHtml = ws.map(w => '<option value="' + esc(w.id) + '">' + walletIcon(w.tipe) + ' ' + esc(w.n) + '</option>').join('');
+
+    bodyHtml =
+      '<div class="flex justify-between items-center pb-2.5 border-b border-slate-100">' +
+        '<div>' +
+          '<h3 class="font-bold text-sm">🔄 Transfer / Top Up E-Wallet</h3>' +
+          '<p class="text-[10.5px] text-slate-400">Tidak mengubah laporan laba rugi narik.</p>' +
+        '</div>' +
+        '<button type="button" onclick="tutupDompetModal()" class="w-7 h-7 rounded-full bg-slate-100 text-slate-500 font-bold text-xs flex items-center justify-center">✕</button>' +
+      '</div>' +
+      '<form onsubmit="prosesTransferAntarDompet(event)" class="space-y-3">' +
+        '<div class="grid grid-cols-2 gap-2">' +
+          '<div><label class="lbl">Dari Rekening / Dompet</label><select id="tfFrom" class="inp mt-1">' + optsHtml.replace('value="' + esc(defFrom) + '"', 'value="' + esc(defFrom) + '" selected') + '</select></div>' +
+          '<div><label class="lbl">Ke Rekening / E-Wallet</label><select id="tfTo" class="inp mt-1">' + optsHtml.replace('value="' + esc(defTo) + '"', 'value="' + esc(defTo) + '" selected') + '</select></div>' +
+        '</div>' +
+        '<div class="grid grid-cols-2 gap-2">' +
+          '<div><label class="lbl">Nominal (Rp) *</label><input id="tfNominal" type="number" inputmode="numeric" required placeholder="100000" class="inp mt-1 font-bold"></div>' +
+          '<div><label class="lbl">Tanggal</label><input id="tfTanggal" type="date" value="' + iso(new Date()) + '" class="inp mt-1"></div>' +
+        '</div>' +
+        '<div><label class="lbl">Catatan (opsional)</label><input id="tfCatatan" type="text" placeholder="Contoh: Top up GoPay / Tarik tunai ATM" class="inp mt-1"></div>' +
+        '<div class="grid grid-cols-2 gap-2 pt-1">' +
+          '<button type="button" onclick="tutupDompetModal()" class="py-2.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold">Batal</button>' +
+          '<button type="submit" id="btnTfSubmit" class="py-2.5 rounded-xl bg-sky-600 text-white text-xs font-bold shadow-sm">🔄 Catat Transfer</button>' +
+        '</div>' +
+      '</form>';
+  }
+
+  host.className = 'fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-0 sm:p-4';
+  host.onclick = function (e) {
+    if (e.target === host) tutupDompetModal();
+  };
+  host.innerHTML =
+    '<div class="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl p-5 shadow-2xl space-y-3.5 max-h-[90vh] overflow-y-auto">' +
+      bodyHtml +
+    '</div>';
+}
+
+// ===== AKSI SIMPAN TRANSFER, DOMPET & PENYESUAIAN =====
 async function prosesTransferAntarDompet(e) {
   e.preventDefault();
   const from = $('tfFrom').value;
@@ -236,8 +437,7 @@ async function prosesTransferAntarDompet(e) {
   const label = (catatan || ('Transfer ' + (wFrom ? wFrom.n : from) + ' → ' + (wTo ? wTo.n : to))) + ' $' + from + '->' + to;
 
   const btn = $('btnTfSubmit');
-  btn.disabled = true;
-  btn.textContent = 'Menyimpan...';
+  if (btn) { btn.disabled = true; btn.textContent = 'Menyimpan...'; }
   try {
     const r = await API.add({
       tanggal: tglTf,
@@ -247,19 +447,13 @@ async function prosesTransferAntarDompet(e) {
       nominal: nom
     });
     if (!r.ok) throw new Error(r.error);
+    tutupDompetModal();
     toast('Transfer ' + rp(nom) + ' tersimpan ✅');
     loadData(true, true);
   } catch (er) {
     toast('Gagal transfer: ' + er.message, true);
+    if (btn) { btn.disabled = false; btn.textContent = '🔄 Catat Transfer'; }
   }
-  if (btn) { btn.disabled = false; btn.textContent = '🔄 Catat Transfer / Top Up'; }
-}
-
-// ===== TAMBAH / EDIT / HAPUS DOMPET =====
-function bukaFormDompet(idx) {
-  DOMPET_EDIT_IDX = idx;
-  if (idx !== null) DOMPET_ADJUST_ID = null;
-  renderTabContent('dompet');
 }
 
 async function simpanFormDompet(e) {
@@ -270,15 +464,16 @@ async function simpanFormDompet(e) {
   const jadiUtama = $('wFormUtama') && $('wFormUtama').checked;
   if (!nama) { toast('Isi nama rekening / e-wallet.', true); return; }
 
+  const editIdx = (DOMPET_MODAL && DOMPET_MODAL.type === 'form') ? DOMPET_MODAL.idx : -1;
   const ws = getWallets();
   let newId = nama.replace(/[^A-Za-z0-9_]/g, '_').replace(/_+/g, '_');
   if (!newId) newId = 'Dompet_' + (ws.length + 1);
 
-  if (DOMPET_EDIT_IDX !== null && DOMPET_EDIT_IDX >= 0 && ws[DOMPET_EDIT_IDX]) {
-    const oldId = ws[DOMPET_EDIT_IDX].id;
-    ws[DOMPET_EDIT_IDX] = { id: oldId, n: nama, tipe: tipe, awal: awal };
-    if (jadiUtama && DOMPET_EDIT_IDX > 0) {
-      const moved = ws.splice(DOMPET_EDIT_IDX, 1)[0];
+  if (editIdx !== null && editIdx >= 0 && ws[editIdx]) {
+    const oldId = ws[editIdx].id;
+    ws[editIdx] = { id: oldId, n: nama, tipe: tipe, awal: awal };
+    if (jadiUtama && editIdx > 0) {
+      const moved = ws.splice(editIdx, 1)[0];
       ws.unshift(moved);
     }
   } else {
@@ -294,7 +489,7 @@ async function simpanFormDompet(e) {
     const r = await API.set({ wallets: ws });
     if (!r.ok) throw new Error(r.error);
     if (DB && DB.set) DB.set.wallets = ws;
-    DOMPET_EDIT_IDX = null;
+    tutupDompetModal();
     isiDropdownDompetCepat();
     await muatSaldoDompetRPC(true);
     toast('Dompet "' + nama + '" tersimpan ✅');
@@ -314,7 +509,7 @@ async function hapusDompet(idx) {
     const r = await API.set({ wallets: ws });
     if (!r.ok) throw new Error(r.error);
     if (DB && DB.set) DB.set.wallets = ws;
-    DOMPET_EDIT_IDX = null;
+    tutupDompetModal();
     isiDropdownDompetCepat();
     await muatSaldoDompetRPC(true);
     toast('Dompet "' + target.n + '" dihapus');
@@ -322,16 +517,6 @@ async function hapusDompet(idx) {
   } catch (er) {
     toast('Gagal menghapus: ' + er.message, true);
   }
-}
-
-// ===== KALIBRASI / SESUAIKAN SALDO AKTIF =====
-async function bukaSesuaikanDompet(wid) {
-  DOMPET_ADJUST_ID = wid;
-  if (wid !== null) {
-    DOMPET_EDIT_IDX = null;
-    if (!WALLET_RPC_CACHE) await muatSaldoDompetRPC(true);
-  }
-  renderTabContent('dompet');
 }
 
 function previewSesuaikanDompet() {
@@ -361,7 +546,8 @@ async function simpanSesuaikanDompet(e) {
     toast('Isi nominal saldo riil terlebih dahulu.', true);
     return;
   }
-  const wid = DOMPET_ADJUST_ID;
+  const wid = (DOMPET_MODAL && DOMPET_MODAL.type === 'adjust') ? DOMPET_MODAL.wid : null;
+  if (!wid) return;
   const targetSaldo = Number(inp.value);
 
   const ws = getWallets();
@@ -402,16 +588,16 @@ async function simpanSesuaikanDompet(e) {
       await muatSaldoDompetRPC(true);
     }
 
-    DOMPET_ADJUST_ID = null;
+    tutupDompetModal();
     toast('Saldo ' + ws[idx].n + ' disesuaikan ke ' + rp(targetSaldo) + ' ✅');
     render();
   } catch (er) {
     toast('Gagal menyesuaikan saldo: ' + er.message, true);
-  } finally {
     if (btn) { btn.disabled = false; btn.textContent = '⚖️ Simpan Penyesuaian'; }
   }
 }
 
+// ===== RENDER HALAMAN TAB DOMPET =====
 function renderDompetTab() {
   const sel = $('periode').value, ann = sel === 'ANNUAL';
   const m = getDompetRingkasan(sel);
@@ -420,14 +606,18 @@ function renderDompetTab() {
   const pEw = Math.round(Math.max(0, m.totalEwallet) / totPos * 100);
   const pCash = Math.max(0, 100 - pBank - pEw);
 
+  const scopeNote = DOMPET_SCOPE === 'all'
+    ? 'Total seluruh rekening, e-wallet & tunai (aktif)'
+    : ('Saldo akhir ' + (ann ? TAHUN : sel + ' ' + TAHUN) + ' (termasuk saldo bawaan)');
+
   const ringkasHtml =
     '<div class="card p-5 lg:col-span-2 transition-opacity duration-150">' +
       '<div class="flex justify-between items-center gap-2">' +
         '<div>' +
-          '<span class="lbl">Total seluruh rekening, e-wallet & tunai</span>' +
+          '<span class="lbl">' + scopeNote + '</span>' +
           '<h2 class="text-2xl sm:text-3xl font-extrabold text-emerald-700 mt-0.5">' + rp(m.totalSemua) + '</h2>' +
         '</div>' +
-        '<div class="flex bg-slate-100 p-1 rounded-xl text-[11px] font-bold">' +
+        '<div class="flex bg-slate-100 p-1 rounded-xl text-[11px] font-bold shrink-0">' +
           '<button type="button" onclick="setDompetScope(\'all\')" class="px-3 py-1.5 rounded-lg ' + (DOMPET_SCOPE === 'all' ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-500') + '">Saldo Aktif</button>' +
           '<button type="button" onclick="setDompetScope(\'periode\')" class="px-3 py-1.5 rounded-lg ' + (DOMPET_SCOPE === 'periode' ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-500') + '">' + (ann ? TAHUN : sel) + '</button>' +
         '</div>' +
@@ -445,12 +635,18 @@ function renderDompetTab() {
     '</div>';
 
   const daftarKartuHtml =
-    '<div class="card p-5 space-y-3">' +
-      '<div class="flex justify-between items-center">' +
-        '<div><h3 class="font-bold text-sm">💳 Daftar Rekening & E-Wallet</h3><p class="text-[11px] text-slate-500">Rekening urutan pertama otomatis menjadi bawaan QRIS/Trip.</p></div>' +
-        '<button type="button" onclick="bukaFormDompet(-1)" class="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold">+ Rekening</button>' +
+    '<div class="card p-5 lg:col-span-2 space-y-3">' +
+      '<div class="flex flex-wrap justify-between items-center gap-2">' +
+        '<div>' +
+          '<h3 class="font-bold text-sm">💳 Daftar Rekening & E-Wallet</h3>' +
+          '<p class="text-[11px] text-slate-500">Rekening urutan pertama otomatis menjadi bawaan QRIS/Trip.</p>' +
+        '</div>' +
+        '<div class="flex items-center gap-1.5">' +
+          '<button type="button" onclick="bukaTransferDompet()" class="px-3 py-1.5 rounded-xl bg-sky-600 text-white text-xs font-bold shadow-sm">🔄 Transfer</button>' +
+          '<button type="button" onclick="bukaFormDompet(-1)" class="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold shadow-sm">+ Rekening</button>' +
+        '</div>' +
       '</div>' +
-      '<div class="space-y-2.5">' +
+      '<div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">' +
         m.items.map((w, idx) => {
           const badge = w.tipe === 'cash'
             ? ['Tunai', 'bg-amber-100 text-amber-800']
@@ -458,6 +654,7 @@ function renderDompetTab() {
               ? ['E-Wallet', 'bg-purple-100 text-purple-800']
               : ['Bank', 'bg-sky-100 text-sky-800'];
           const safeId = esc(w.id).replace(/'/g, "\\'");
+          const flowPrefix = DOMPET_SCOPE === 'periode' ? (ann ? TAHUN + ': ' : sel + ': ') : '';
           return '<div class="bg-slate-50 rounded-2xl p-3.5 border border-slate-100">' +
             '<div class="flex justify-between items-start gap-2">' +
               '<div>' +
@@ -468,7 +665,7 @@ function renderDompetTab() {
                   (idx === 0 ? '<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">Utama</span>' : '') +
                 '</div>' +
                 '<p class="text-[10px] text-slate-500 mt-1">' +
-                  (w.awal ? 'Awal ' + singkat(w.awal) + ' · ' : '') +
+                  (w.awal ? 'Awal ' + singkat(w.awal) + ' · ' : flowPrefix) +
                   'Masuk <span class="text-emerald-700 font-semibold">+' + singkat(w.masuk) + '</span> · Keluar <span class="text-rose-600 font-semibold">-' + singkat(w.keluar) + '</span>' +
                 '</p>' +
               '</div>' +
@@ -479,6 +676,7 @@ function renderDompetTab() {
             '<div class="flex flex-wrap items-center justify-between gap-2 mt-2.5 pt-2 border-t border-slate-200/70 text-[11px]">' +
               '<div class="flex gap-2.5">' +
                 '<button type="button" onclick="catatDariDompet(\'' + safeId + '\')" class="font-bold text-emerald-700">+ Catat</button>' +
+                '<button type="button" onclick="bukaTransferDompet(\'' + safeId + '\')" class="font-bold text-sky-700">🔄 Transfer</button>' +
                 '<button type="button" onclick="lihatRiwayatDompet(\'' + esc(w.n).replace(/'/g, "\\'") + '\')" class="font-semibold text-slate-500">📜 Riwayat</button>' +
               '</div>' +
               '<div class="flex gap-2.5">' +
@@ -492,73 +690,6 @@ function renderDompetTab() {
       '</div>' +
     '</div>';
 
-  const ws = getWallets();
-  let adjustCardHtml = '';
-  if (DOMPET_ADJUST_ID !== null) {
-    const aktifAll = WALLET_RPC_CACHE || m;
-    const targetItem = aktifAll.items.find(x => x.id === DOMPET_ADJUST_ID) || m.items.find(x => x.id === DOMPET_ADJUST_ID);
-    if (targetItem) {
-      adjustCardHtml =
-        '<div class="card p-5 border border-amber-300 bg-amber-50/30 space-y-3">' +
-          '<div class="flex justify-between items-center">' +
-            '<h3 class="font-bold text-sm text-amber-900">⚖️ Sesuaikan Saldo · ' + esc(targetItem.n) + '</h3>' +
-            '<button type="button" onclick="bukaSesuaikanDompet(null)" class="text-xs font-bold text-slate-400">Tutup ✕</button>' +
-          '</div>' +
-          '<div class="bg-white rounded-xl p-3 border border-amber-100 text-xs flex justify-between items-center">' +
-            '<span class="text-slate-500">Saldo aktif di aplikasi saat ini:</span>' +
-            '<b class="' + (targetItem.saldo < 0 ? 'text-rose-600' : 'text-slate-800') + '">' + rp(targetItem.saldo) + '</b>' +
-          '</div>' +
-          '<form onsubmit="simpanSesuaikanDompet(event)" class="space-y-2.5">' +
-            '<div>' +
-              '<label class="lbl">Saldo Riil di m-Banking / Dompet Saat Ini (Rp) *</label>' +
-              '<input id="wAdjRiil" type="number" inputmode="numeric" required data-cur="' + targetItem.saldo + '" oninput="previewSesuaikanDompet()" placeholder="Contoh: 305000" class="inp mt-1 font-bold">' +
-              '<p id="wAdjSelisih" class="text-[11px] mt-1.5 text-slate-500">Masukkan saldo riil sesuai m-Banking / dompet fisik.</p>' +
-            '</div>' +
-            '<button type="submit" id="btnAdjSubmit" class="w-full py-2.5 rounded-xl bg-amber-500 text-white text-xs font-bold shadow-sm">⚖️ Simpan Penyesuaian</button>' +
-          '</form>' +
-        '</div>';
-    }
-  }
-
-  let editCardHtml = '';
-  if (DOMPET_EDIT_IDX !== null) {
-    const isNew = DOMPET_EDIT_IDX < 0;
-    const curW = isNew ? { n: '', tipe: 'bank', awal: 0 } : (ws[DOMPET_EDIT_IDX] || { n: '', tipe: 'bank', awal: 0 });
-    editCardHtml =
-      '<div class="card p-5 border border-emerald-200 space-y-3">' +
-        '<div class="flex justify-between items-center"><h3 class="font-bold text-sm">' + (isNew ? '➕ Tambah Rekening Bank / E-Wallet' : '✏️ Edit ' + esc(curW.n)) + '</h3><button type="button" onclick="bukaFormDompet(null)" class="text-xs font-bold text-slate-400">Tutup ✕</button></div>' +
-        '<form onsubmit="simpanFormDompet(event)" class="space-y-2.5">' +
-          '<div class="grid grid-cols-2 gap-2">' +
-            '<div><label class="lbl">Nama Bank / E-Wallet *</label><input id="wFormNama" type="text" required value="' + esc(curW.n) + '" placeholder="Mis. BCA / SeaBank / OVO" class="inp mt-1"></div>' +
-            '<div><label class="lbl">Jenis Dompet</label><select id="wFormTipe" class="inp mt-1"><option value="bank"' + (curW.tipe === 'bank' ? ' selected' : '') + '>🏦 Rekening Bank</option><option value="ewallet"' + (curW.tipe === 'ewallet' ? ' selected' : '') + '>📱 E-Wallet</option><option value="cash"' + (curW.tipe === 'cash' ? ' selected' : '') + '>💵 Tunai (Cash)</option></select></div>' +
-          '</div>' +
-          '<div><label class="lbl">Saldo Awal (Rp · opsional)</label><input id="wFormAwal" type="number" inputmode="numeric" value="' + (curW.awal || '') + '" placeholder="0" class="inp mt-1"><p class="text-[10px] text-slate-400 mt-1">Isi jika rekening ini sudah memiliki saldo sebelum dicatat di aplikasi.</p></div>' +
-          '<label class="flex items-center gap-2 text-xs font-semibold text-slate-600 pt-1"><input id="wFormUtama" type="checkbox"' + (DOMPET_EDIT_IDX === 0 ? ' checked' : '') + '> Jadikan rekening utama (otomatis terpilih saat catat QRIS / Trip)</label>' +
-          '<button type="submit" class="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold">Simpan Dompet</button>' +
-        '</form>' +
-      '</div>';
-  }
-
-  const defFrom = ws[0] ? ws[0].id : 'Bank';
-  const defTo = ws[1] ? ws[1].id : defFrom;
-  const optsHtml = ws.map(w => '<option value="' + esc(w.id) + '">' + walletIcon(w.tipe) + ' ' + esc(w.n) + '</option>').join('');
-
-  const transferCardHtml =
-    '<div class="card p-5 space-y-3">' +
-      '<div><h3 class="font-bold text-sm">🔄 Transfer Antar Rekening / Top Up E-Wallet</h3><p class="text-[11px] text-slate-500">Pindah saldo antar bank, top up GoPay/ShopeePay, atau tarik tunai ATM tanpa mengubah laporan laba rugi.</p></div>' +
-      '<form onsubmit="prosesTransferAntarDompet(event)" class="space-y-2.5">' +
-        '<div class="grid grid-cols-2 gap-2">' +
-          '<div><label class="lbl">Dari Rekening / Dompet</label><select id="tfFrom" class="inp mt-1">' + optsHtml.replace('value="' + esc(defFrom) + '"', 'value="' + esc(defFrom) + '" selected') + '</select></div>' +
-          '<div><label class="lbl">Ke Rekening / E-Wallet</label><select id="tfTo" class="inp mt-1">' + optsHtml.replace('value="' + esc(defTo) + '"', 'value="' + esc(defTo) + '" selected') + '</select></div>' +
-        '</div>' +
-        '<div class="grid grid-cols-2 gap-2">' +
-          '<div><label class="lbl">Nominal (Rp) *</label><input id="tfNominal" type="number" inputmode="numeric" required placeholder="100000" class="inp mt-1"></div>' +
-          '<div><label class="lbl">Tanggal</label><input id="tfTanggal" type="date" value="' + iso(new Date()) + '" class="inp mt-1"></div>' +
-        '</div>' +
-        '<div><label class="lbl">Catatan (opsional)</label><input id="tfCatatan" type="text" placeholder="Contoh: Top up GoPay / Tarik tunai ATM" class="inp mt-1"></div>' +
-        '<button type="submit" id="btnTfSubmit" class="w-full py-3 rounded-xl bg-sky-600 text-white text-xs font-bold shadow">🔄 Catat Transfer / Top Up</button>' +
-      '</form>' +
-    '</div>';
-
-  $('dompetTabBox').innerHTML = ringkasHtml + daftarKartuHtml + '<div class="space-y-3">' + adjustCardHtml + editCardHtml + transferCardHtml + '</div>';
+  $('dompetTabBox').innerHTML = ringkasHtml + daftarKartuHtml;
+  renderDompetModal();
 }
