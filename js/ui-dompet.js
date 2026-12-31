@@ -45,14 +45,16 @@ function setMetodeModal(m) {
 
 // ===== STATE & SINKRONISASI SALDO AKTIF SERVER (RPC) =====
 let DOMPET_SCOPE = 'all';
-let DOMPET_MODAL = null; // null | { type: 'adjust', wid } | { type: 'form', idx } | { type: 'transfer', fromId } | { type: 'shift', tgl }
+let DOMPET_MODAL = null; // null | { type: 'adjust', wid } | { type: 'form', idx } | { type: 'transfer', fromId } | { type: 'shift', tgl, loading }
 
 let WALLET_RPC_CACHE = null;
 let WALLET_RPC_LOADING = false;
 let DOMPET_RPC_SEQ = 0;
+let SHIFT_TX_CACHE = {};
 
 function resetDompetRpcCache() {
   WALLET_RPC_CACHE = null;
+  SHIFT_TX_CACHE = {};
 }
 
 function normalisasiWalletRPC(rows) {
@@ -269,50 +271,128 @@ function tglKemarinISO() {
   return iso(d);
 }
 
+async function muatTransaksiTanggalShift(tgl) {
+  const allTx = (typeof ALL !== 'undefined' && Array.isArray(ALL)) ? ALL : [];
+  if (typeof TAHUN !== 'undefined' && tgl.slice(0, 4) === String(TAHUN)) {
+    return allTx.filter(t => (t.d || t.tanggal) === tgl);
+  }
+  if (SHIFT_TX_CACHE[tgl]) {
+    return SHIFT_TX_CACHE[tgl];
+  }
+  if (typeof sb !== 'undefined' && sb && USER && USER.id) {
+    try {
+      const { data, error } = await sb
+        .from('transactions')
+        .select('*')
+        .eq('tanggal', tgl);
+      if (!error && Array.isArray(data)) {
+        const mapped = data.map(r => ({
+          id: r.id,
+          d: r.tanggal,
+          k: r.kategori,
+          j: r.jenis,
+          ket: r.keterangan,
+          a: Number(r.nominal) || 0
+        }));
+        SHIFT_TX_CACHE[tgl] = mapped;
+        return mapped;
+      }
+    } catch (e) {
+      // Fallback ke array lokal jika offline
+    }
+  }
+  return allTx.filter(t => (t.d || t.tanggal) === tgl);
+}
+
+function formatDurasiJamShift(totalMenit) {
+  const m = Math.round(totalMenit);
+  if (m <= 0) return '0 jam';
+  const jam = Math.floor(m / 60);
+  const sisaMnt = m % 60;
+  if (jam === 0) return sisaMnt + ' mnt';
+  if (sisaMnt === 0) return jam + ' jam';
+  return jam + ' jam ' + sisaMnt + ' mnt';
+}
+
 function hitungRekapShiftTanggal(tgl) {
   const allTx = (typeof ALL !== 'undefined' && Array.isArray(ALL)) ? ALL : [];
-  const list = allTx.filter(t => (t.d || t.tanggal) === tgl);
+  const list = (typeof TAHUN !== 'undefined' && tgl.slice(0, 4) === String(TAHUN))
+    ? allTx.filter(t => (t.d || t.tanggal) === tgl)
+    : (SHIFT_TX_CACHE[tgl] || allTx.filter(t => (t.d || t.tanggal) === tgl));
 
   let kotorNarik = 0;
   let biayaNarik = 0;
-  let komisi = 0;
-  let bbmTol = 0;
-  let cuciServis = 0;
   let pendLain = 0;
   let belanjaPribadi = 0;
   let totalTrip = 0;
-  let totalJam = 0;
+  let totalMenit = 0;
   let totalKm = 0;
 
   list.forEach(t => {
-    const kat = String(t.k || t.kategori || '').toLowerCase();
-    const jns = String(t.j || t.jenis || '').toLowerCase();
-    const ket = String(t.ket || t.keterangan || '');
+    const kat = String(t.k || t.kategori || '').trim().toLowerCase();
+    const jns = String(t.j || t.jenis || '').trim().toLowerCase();
+    const ket = String(t.ket || t.keterangan || '').trim();
     const nom = Math.abs(Number(t.a ?? t.nominal ?? 0)) || 0;
 
-    if (kat.includes('tabungan') || jns.includes('transfer')) return;
+    if (kat.includes('tabungan') || jns.includes('transfer') || jns.includes('tarik tunai') || jns.includes('setor tunai')) {
+      return;
+    }
 
-    const mTrip = ket.match(/(\d+)\s*trip/i);
-    const mJam = ket.match(/([\d.,]+)\s*jam/i);
-    const mKm = ket.match(/([\d.,]+)\s*km/i);
-    if (mJam) totalJam += parseFloat(mJam[1].replace(',', '.')) || 0;
-    if (mKm) totalKm += parseFloat(mKm[1].replace(',', '.')) || 0;
-
-    if (kat.includes('pendapatan')) {
-      if (jns.includes('lain') || jns.includes('les') || jns.includes('gaji') || jns.includes('bonus')) {
-        pendLain += nom;
+    // 1. Slot Jam On-Bid (tersimpan dalam menit di t.a, mis. 489 = 8 jam 9 menit)
+    if (jns.includes('jam') || jns.includes('on-bid')) {
+      if (nom > 0) {
+        totalMenit += (nom > 24 ? nom : nom * 60);
       } else {
-        kotorNarik += nom;
+        const mJam = ket.match(/([\d.,]+)\s*jam/i);
+        const mMnt = ket.match(/(\d+)\s*menit/i);
+        if (mJam) totalMenit += (parseFloat(mJam[1].replace(',', '.')) || 0) * 60;
+        if (mMnt) totalMenit += parseInt(mMnt[1], 10) || 0;
+      }
+      return;
+    }
+
+    // 2. Slot Jarak (KM) (tersimpan di t.a, mis. 165)
+    if (jns.includes('jarak') || jns === 'km' || jns.includes('(km)')) {
+      if (nom > 0) {
+        totalKm += nom;
+      } else {
+        const mKm = ket.match(/([\d.,]+)\s*km/i);
+        if (mKm) totalKm += parseFloat(mKm[1].replace(',', '.')) || 0;
+      }
+      return;
+    }
+
+    // 3. Pendapatan Kotor Narik (GrabCar / GoCar / Tour -> Pendapatan Kotor)
+    const isPendKotor = jns.includes('pendapatan kotor') || jns === 'pendapatan' || jns.includes('tarif') ||
+      ((kat === 'grabcar' || kat === 'gocar' || kat === 'tour') && jns.includes('pendapatan'));
+    if (isPendKotor) {
+      kotorNarik += nom;
+      if (/^tips?$/i.test(ket)) {
+        // Tips masuk nominal kotor tanpa menambah hitungan trip
+      } else {
+        const mTrip = ket.match(/(\d+)\s*trip/i);
         totalTrip += mTrip ? (parseInt(mTrip[1], 10) || 1) : 1;
       }
-    } else if (kat.includes('operasional') || kat.includes('narik') || jns.includes('komisi') || jns.includes('bbm') || jns.includes('bensin') || jns.includes('listrik') || jns.includes('tol') || jns.includes('parkir') || jns.includes('iuran') || jns.includes('cuci') || jns.includes('servis')) {
-      biayaNarik += nom;
-      if (jns.includes('komisi') || jns.includes('iuran')) komisi += nom;
-      else if (jns.includes('cuci') || jns.includes('servis')) cuciServis += nom;
-      else bbmTol += nom;
-    } else {
-      belanjaPribadi += nom;
+      return;
     }
+
+    // 4. Pendapatan Non-Narik (Pendapatan Lain, Sewa / Les, Gaji, Bonus)
+    if (kat.includes('pendapatan') || jns.includes('pendapatan lain') || jns.includes('sewa') || jns.includes('les') || jns.includes('gaji') || jns.includes('bonus')) {
+      pendLain += nom;
+      return;
+    }
+
+    // 5. Biaya Operasional Narik (GrabCar / GoCar / Tour -> Komisi, Cuci Mobil, BBM, Tol, Parkir, Iuran, Servis)
+    const isKatNarik = kat === 'grabcar' || kat === 'gocar' || kat === 'tour' || kat.includes('operasional') || kat.includes('narik');
+    const isJnsBiayaNarik = jns.includes('komisi') || jns.includes('bbm') || jns.includes('bensin') || jns.includes('listrik') ||
+      jns.includes('tol') || jns.includes('parkir') || jns.includes('iuran') || jns.includes('cuci') || jns.includes('servis');
+    if (isKatNarik || isJnsBiayaNarik) {
+      biayaNarik += nom;
+      return;
+    }
+
+    // 6. Pengeluaran Pribadi & Keluarga
+    belanjaPribadi += nom;
   });
 
   const bersihNarik = kotorNarik - biayaNarik;
@@ -321,14 +401,12 @@ function hitungRekapShiftTanggal(tgl) {
     jumlahTx: list.length,
     kotorNarik: kotorNarik,
     biayaNarik: biayaNarik,
-    komisi: komisi,
-    bbmTol: bbmTol,
-    cuciServis: cuciServis,
     bersihNarik: bersihNarik,
     pendLain: pendLain,
     belanjaPribadi: belanjaPribadi,
     totalTrip: totalTrip,
-    totalJam: Math.round(totalJam * 10) / 10,
+    totalMenit: totalMenit,
+    durasiLabel: formatDurasiJamShift(totalMenit),
     totalKm: Math.round(totalKm * 10) / 10
   };
 }
@@ -336,14 +414,30 @@ function hitungRekapShiftTanggal(tgl) {
 async function bukaTutupShiftModal(tgl) {
   if (!WALLET_RPC_CACHE) await muatSaldoDompetRPC(true);
   const targetTgl = tgl || iso(new Date());
-  DOMPET_MODAL = { type: 'shift', tgl: targetTgl };
+  const perluFetch = typeof TAHUN !== 'undefined' && targetTgl.slice(0, 4) !== String(TAHUN) && !SHIFT_TX_CACHE[targetTgl];
+  DOMPET_MODAL = { type: 'shift', tgl: targetTgl, loading: perluFetch };
   renderDompetModal();
+  if (perluFetch) {
+    await muatTransaksiTanggalShift(targetTgl);
+    if (DOMPET_MODAL && DOMPET_MODAL.type === 'shift' && DOMPET_MODAL.tgl === targetTgl) {
+      DOMPET_MODAL.loading = false;
+      renderDompetModal();
+    }
+  }
 }
 
-function ubahTanggalTutupShift(tgl) {
+async function ubahTanggalTutupShift(tgl) {
   if (!tgl) return;
-  DOMPET_MODAL = { type: 'shift', tgl: tgl };
+  const perluFetch = typeof TAHUN !== 'undefined' && tgl.slice(0, 4) !== String(TAHUN) && !SHIFT_TX_CACHE[tgl];
+  DOMPET_MODAL = { type: 'shift', tgl: tgl, loading: perluFetch };
   renderDompetModal();
+  if (perluFetch) {
+    await muatTransaksiTanggalShift(tgl);
+    if (DOMPET_MODAL && DOMPET_MODAL.type === 'shift' && DOMPET_MODAL.tgl === tgl) {
+      DOMPET_MODAL.loading = false;
+      renderDompetModal();
+    }
+  }
 }
 
 function previewRekonTunaiShift() {
@@ -467,7 +561,7 @@ function salinRekapShiftWA() {
     '• Pendapatan Kotor: ' + rp(r.kotorNarik),
     '• Biaya Narik: -' + rp(r.biayaNarik),
     '• *Hasil Narik Bersih: ' + rp(r.bersihNarik) + '*',
-    '• Performa: ' + r.totalTrip + ' trip · ' + r.totalJam + ' jam · ' + r.totalKm + ' KM'
+    '• Performa: ' + r.totalTrip + ' trip · ' + r.durasiLabel + ' · ' + r.totalKm + ' KM'
   ];
   if (r.pendLain > 0) lines.push('• Pendapatan Lain: +' + rp(r.pendLain));
   if (r.belanjaPribadi > 0) lines.push('• Belanja Pribadi: -' + rp(r.belanjaPribadi));
@@ -561,6 +655,7 @@ function renderDompetModal() {
     const todayStr = iso(new Date());
     const yestStr = tglKemarinISO();
     const selTgl = DOMPET_MODAL.tgl || todayStr;
+    const isLoadingShift = !!DOMPET_MODAL.loading;
     const r = hitungRekapShiftTanggal(selTgl);
     const aktifAll = WALLET_RPC_CACHE || hitungMultiDompet(typeof ALL !== 'undefined' ? ALL : [], true);
     const cashWallet = aktifAll.items.find(x => x.tipe === 'cash');
@@ -586,9 +681,11 @@ function renderDompetModal() {
       '<div class="rounded-2xl bg-emerald-900 text-white p-3.5 space-y-2">' +
         '<div class="flex justify-between items-center">' +
           '<span class="text-[11px] text-emerald-200 font-semibold">Hasil Narik Bersih (' + esc(selTgl) + ')</span>' +
-          '<span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-800 text-emerald-100 font-bold">' + r.totalTrip + ' trip · ' + r.totalJam + ' jam · ' + r.totalKm + ' KM</span>' +
+          '<span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-800 text-emerald-100 font-bold">' +
+            (isLoadingShift ? 'Memuat data...' : (r.totalTrip + ' trip · ' + r.durasiLabel + ' · ' + r.totalKm + ' KM')) +
+          '</span>' +
         '</div>' +
-        '<p class="text-2xl font-extrabold">' + rp(r.bersihNarik) + '</p>' +
+        '<p class="text-2xl font-extrabold">' + (isLoadingShift ? '...' : rp(r.bersihNarik)) + '</p>' +
         '<div class="grid grid-cols-2 gap-2 pt-1.5 border-t border-emerald-800/80 text-[11px]">' +
           '<div><span class="text-emerald-300">Kotor:</span> <b>' + rp(r.kotorNarik) + '</b></div>' +
           '<div class="text-right"><span class="text-emerald-300">Biaya Narik:</span> <b class="text-rose-300">-' + rp(r.biayaNarik) + '</b></div>' +
@@ -753,6 +850,7 @@ async function prosesTransferAntarDompet(e) {
       nominal: nom
     });
     if (!r.ok) throw new Error(r.error);
+    delete SHIFT_TX_CACHE[tglTf];
     tutupDompetModal();
     toast('Transfer ' + rp(nom) + ' tersimpan ✅');
     loadData(true, true);
