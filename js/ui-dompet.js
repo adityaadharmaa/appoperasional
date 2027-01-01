@@ -45,7 +45,7 @@ function setMetodeModal(m) {
 
 // ===== STATE & SINKRONISASI SALDO AKTIF SERVER (RPC) =====
 let DOMPET_SCOPE = 'all';
-let DOMPET_MODAL = null; // null | { type: 'adjust', wid } | { type: 'form', idx } | { type: 'transfer', fromId } | { type: 'shift', tgl, loading }
+let DOMPET_MODAL = null;
 
 let WALLET_RPC_CACHE = null;
 let WALLET_RPC_LOADING = false;
@@ -133,7 +133,6 @@ async function muatSaldoDompetRPC(force) {
   return WALLET_RPC_CACHE;
 }
 
-// Saldo Aktif = saldo riil terkini; Saldo Periode = saldo akumulasi s/d akhir bulan/tahun terpilih
 function getDompetRingkasan(sel) {
   const base = WALLET_RPC_CACHE || hitungMultiDompet(typeof ALL !== 'undefined' ? ALL : [], true);
   if (!WALLET_RPC_CACHE) muatSaldoDompetRPC(false);
@@ -344,10 +343,10 @@ function hitungRekapShiftTanggal(tgl) {
       return;
     }
 
-    // 1. Slot Jam On-Bid (tersimpan dalam satuan menit pada t.n, mis. 1 = 1 menit, 489 = 8 jam 9 menit)
+    // 1. Slot Jam On-Bid (tersimpan dalam jam desimal di t.n, mis. 8.15 = 8 jam 9 menit, 0.0167 = 1 menit)
     if (jns.includes('jam') || jns.includes('on-bid')) {
       if (nom > 0) {
-        totalMenit += nom;
+        totalMenit += (nom <= 24 ? nom * 60 : nom);
       } else {
         const mRange = ket.match(/(\d{1,2}):(\d{2})\s*[-–]\s*(\d{1,2}):(\d{2})/);
         if (mRange) {
@@ -365,7 +364,7 @@ function hitungRekapShiftTanggal(tgl) {
       return;
     }
 
-    // 2. Slot Jarak (KM) (tersimpan di t.n, mis. 165)
+    // 2. Slot Jarak (KM)
     if (jns.includes('jarak') || jns === 'km' || jns.includes('(km)')) {
       if (nom > 0) {
         totalKm += nom;
@@ -376,25 +375,25 @@ function hitungRekapShiftTanggal(tgl) {
       return;
     }
 
-    // 3. Pendapatan Kotor Narik (GrabCar / GoCar / Tour -> Pendapatan Kotor)
+    // 3. Pendapatan Kotor Narik (Tips tidak menambah jumlah trip)
     const isPendKotor = jns.includes('pendapatan kotor') || jns === 'pendapatan' || jns.includes('tarif') ||
       ((kat === 'grabcar' || kat === 'gocar' || kat === 'tour') && jns.includes('pendapatan'));
     if (isPendKotor) {
       kotorNarik += nom;
-      if (!/^tips?$/i.test(ket)) {
+      if (!/\btips?\b/i.test(ket) && !/\btips?\b/i.test(jns)) {
         const mTrip = ket.match(/(\d+)\s*trip/i);
         totalTrip += mTrip ? (parseInt(mTrip[1], 10) || 1) : 1;
       }
       return;
     }
 
-    // 4. Pendapatan Non-Narik (Pendapatan Lain, Sewa / Les, Gaji, Bonus)
+    // 4. Pendapatan Non-Narik
     if (kat.includes('pendapatan') || jns.includes('pendapatan lain') || jns.includes('sewa') || jns.includes('les') || jns.includes('gaji') || jns.includes('bonus')) {
       pendLain += nom;
       return;
     }
 
-    // 5. Biaya Operasional Narik (GrabCar / GoCar / Tour -> Komisi, Cuci Mobil, BBM, Tol, Parkir, Iuran, Servis)
+    // 5. Biaya Operasional Narik
     const isKatNarik = kat === 'grabcar' || kat === 'gocar' || kat === 'tour' || kat.includes('operasional') || kat.includes('narik');
     const isJnsBiayaNarik = jns.includes('komisi') || jns.includes('bbm') || jns.includes('bensin') || jns.includes('listrik') ||
       jns.includes('tol') || jns.includes('parkir') || jns.includes('iuran') || jns.includes('cuci') || jns.includes('servis');
@@ -595,7 +594,7 @@ function salinRekapShiftWA() {
   }
 }
 
-// ===== KONTROL MODAL DOMPET (SESUAIKAN, EDIT/TAMBAH, TRANSFER, TUTUP SHIFT) =====
+// ===== KONTROL MODAL DOMPET =====
 function tutupDompetModal() {
   DOMPET_MODAL = null;
   renderDompetModal();
